@@ -22,6 +22,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Instalar templates de exportação 4.3
+        run: |
+          command -v unzip >/dev/null || (apt-get update -qq && apt-get install -y -qq unzip wget)
+          TEMPLATES_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
+          mkdir -p "$TEMPLATES_DIR" /tmp/godot-tpz
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O /tmp/godot-tpz/templates.tpz
+          unzip -q /tmp/godot-tpz/templates.tpz -d /tmp/godot-tpz/extracted
+          mv /tmp/godot-tpz/extracted/templates/* "$TEMPLATES_DIR/"
+          ls "$TEMPLATES_DIR" | grep web
+
       - name: Exportar para Web
         run: |
           mkdir -p build/web
