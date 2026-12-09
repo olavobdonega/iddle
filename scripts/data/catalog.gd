@@ -6,8 +6,8 @@ extends RefCounted
 const ZONES := [
 	{
 		"name": "Planície de chegada",
-		"resource": "scrap",
-		"label": "Sucata",
+		"resource": "pontos",
+		"label": "Pontos",
 		"rate": 1.0,
 		"required_cp": 0,
 		"creatures": [

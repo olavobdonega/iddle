@@ -6,12 +6,12 @@ extends RefCounted
 const FLOOR_COUNT := 5          # biomas planejados no total
 const PLAYABLE_BIOMES := 1      # biomas já jogáveis (foco atual: bioma 1)
 const BIOME_TIME := 17.0 * 60.0 # duração de cada bioma em segundos (15 a 20 minutos)
-const POINTS_TARGET := 25       # pontos necessários para liberar o portal
+const PORTAL_TARGET := 25       # pontos de cristal coletados no bioma para liberar o portal
 const META_MAX := 5
 
-# Habilidades compradas na oficina com sucata (permanentes durante a run).
+# Habilidades compradas na loja do portal com pontos (permanentes durante a run).
 const ABILITIES := [
-	{"id": "magnet", "name": "Imã de sucata", "cost": 40, "desc": "Coleta sucata de mais longe"},
+	{"id": "magnet", "name": "Imã de cristais", "cost": 40, "desc": "Coleta cristais e itens de mais longe"},
 	{"id": "plating", "name": "Carapaça", "cost": 60, "desc": "+2 de Agilidade nesta run"},
 	{"id": "blade", "name": "Lâmina afiada", "cost": 60, "desc": "+2 de Força nesta run"},
 	{"id": "engine", "name": "Motor auxiliar", "cost": 50, "desc": "+25% de velocidade de movimento"},
@@ -22,9 +22,8 @@ const LEVEL_UPGRADES := [
 	{"id": "force", "name": "Força +1", "desc": "+1 de Força nesta run"},
 	{"id": "vitality", "name": "Vitalidade +1", "desc": "+10 de vida máxima e cura de 10"},
 	{"id": "agility", "name": "Agilidade +1", "desc": "+1 de Agilidade nesta run"},
-	{"id": "harvest", "name": "Coleta +25%", "desc": "Mais sucata por vitória e por drone"},
-	{"id": "drone", "name": "Drone extra", "desc": "Um drone coletor a mais"},
-	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada vitória"},
+	{"id": "harvest", "name": "Garimpeiro", "desc": "Cada cristal vale 1 ponto a mais"},
+	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada criatura derrotada"},
 	{"id": "sword", "name": "Espada veloz", "desc": "+25% de velocidade de ataque da espada"},
 ]
 
@@ -33,5 +32,5 @@ const META_UPGRADES := [
 	{"id": "force", "name": "Força inicial", "desc": "+1 de Força em toda run"},
 	{"id": "vitality", "name": "Vida inicial", "desc": "+10 de vida em toda run"},
 	{"id": "agility", "name": "Agilidade inicial", "desc": "+1 de Agilidade em toda run"},
-	{"id": "scrap", "name": "Sucata inicial", "desc": "+30 de sucata no início da run"},
+	{"id": "points", "name": "Pontos iniciais", "desc": "+30 pontos no início da run"},
 ]

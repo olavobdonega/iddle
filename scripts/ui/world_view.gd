@@ -2,8 +2,9 @@ class_name WorldView
 extends Control
 
 # Bioma 1 em tela cheia. O joystick flutuante move o explorador e a espada ataca sozinha o que está
-# à frente dele. Os inimigos cercam o explorador: golpes vindos de trás ou dos lados causam dano,
-# golpes de frente são aparados pela espada.
+# à frente dele. Cristais (pontos) e seivas (cura) ficam espalhados pelo mapa e precisam ser procurados.
+# Criaturas derrotadas soltam um orbe de XP. Os inimigos cercam o explorador: golpes vindos de trás
+# ou dos lados causam dano, golpes de frente são aparados pela espada.
 
 const WORLD_SIZE := Vector2(2400.0, 2400.0)
 const SPAWN_POINT := Vector2(1200.0, 1200.0)
@@ -23,17 +24,20 @@ const SWORD_HALF_ARC := 1.05           # ~60° para cada lado
 const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, em segundos
 const SPAWN_MIN_DIST := 600.0
 const EDGE_MARGIN := 80.0
-const BASE_PILE_CAP := 10
-const BASE_PILE_INTERVAL := 8.0
-const BASE_PILE_VALUE := 5.0
-const DROP_LIFE := 45.0
+const CRYSTAL_BASE_COUNT := 4          # cristais no início do bioma
+const CRYSTAL_CAP := 6                 # máximo de cristais espalhados ao mesmo tempo
+const CRYSTAL_INTERVAL := 18.0         # segundos entre cristais novos
+const SAP_BASE_COUNT := 2
+const SAP_CAP := 3
+const SAP_INTERVAL := 30.0
+const XP_ORB_LIFE := 30.0              # orbe de XP some se não for coletado a tempo
 const ENEMIES_START := 10
 const ENEMIES_END := 28
 const SPAWN_INTERVAL_START := 4.0
 const SPAWN_INTERVAL_END := 1.2
 
 var _player_tex: Texture2D
-var _scrap_tex: Texture2D
+var _crystal_tex: Texture2D
 var _player_pos := SPAWN_POINT
 var _facing_dir := Vector2.RIGHT
 var _drag_active := false
@@ -42,11 +46,12 @@ var _knob := Vector2.ZERO
 var _camera := Vector2.ZERO
 var _base_color := Color.BLACK
 var _decor: Array[Dictionary] = []
-var _piles: Array[Dictionary] = []      # {pos, value, life}; life < 0 = pilha base permanente
+var _items: Array[Dictionary] = []      # {kind: "crystal"|"sap"|"xp", pos, life}; life < 0 = permanente
 var _enemies: Array[Dictionary] = []    # {data, pos, hp, max_hp, speed, cd, color, alive}
 var _rng := RandomNumberGenerator.new()
 var _spawn_timer := 0.0
-var _pile_timer := 0.0
+var _crystal_timer := 0.0
+var _sap_timer := 0.0
 var _sword_timer := 0.0
 var _swing_t := -1.0                    # progresso do golpe visual (-1 = sem golpe)
 var _swing_duration := SWORD_SWING_MAX
@@ -59,7 +64,7 @@ func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_player_tex = load("res://assets/sprites/explorer.svg")
-	_scrap_tex = load("res://assets/sprites/scrap.svg")
+	_crystal_tex = load("res://assets/sprites/scrap.svg")
 	GameState.floor_changed.connect(_build_floor)
 	_build_floor(0)
 	_ready_to_play = true
@@ -92,16 +97,19 @@ func _build_floor(index: int) -> void:
 	_hit_flash = 0.0
 	_sword_timer = 0.0
 
-	_piles.clear()
-	for i in 6:
-		_spawn_pile(_random_point(), BASE_PILE_VALUE, -1.0)
+	_items.clear()
+	for i in CRYSTAL_BASE_COUNT:
+		_spawn_item("crystal", _random_point(), -1.0)
+	for i in SAP_BASE_COUNT:
+		_spawn_item("sap", _random_point(), -1.0)
 
 	_enemies.clear()
 	for i in ENEMIES_START:
 		_spawn_enemy()
 
 	_spawn_timer = SPAWN_INTERVAL_START
-	_pile_timer = BASE_PILE_INTERVAL
+	_crystal_timer = CRYSTAL_INTERVAL
+	_sap_timer = SAP_INTERVAL
 
 
 func _spawn_enemy() -> void:
@@ -120,8 +128,16 @@ func _spawn_enemy() -> void:
 	})
 
 
-func _spawn_pile(pos: Vector2, value: float, life: float) -> void:
-	_piles.append({"pos": pos, "value": value, "life": life})
+func _spawn_item(kind: String, pos: Vector2, life: float) -> void:
+	_items.append({"kind": kind, "pos": pos, "life": life})
+
+
+func _count_permanent(kind: String) -> int:
+	var n := 0
+	for it in _items:
+		if it["kind"] == kind and float(it["life"]) < 0.0:
+			n += 1
+	return n
 
 
 func _random_point() -> Vector2:
@@ -188,7 +204,7 @@ func _process(delta: float) -> void:
 
 	_move_player(delta)
 	_update_sword(delta)
-	_update_piles(delta)
+	_update_items(delta)
 	_update_spawns(delta)
 	_update_enemies(delta)
 	_hit_flash = maxf(0.0, _hit_flash - delta)
@@ -243,26 +259,38 @@ func _strike() -> void:
 			_kill(e)
 
 
+# A criatura morta solta um orbe de XP no lugar onde caiu.
 func _kill(e: Dictionary) -> void:
 	e["alive"] = false
-	var data: Dictionary = e["data"]
-	GameState.enemy_killed(data)
-	_spawn_pile(e["pos"], GameState.drop_value(data), DROP_LIFE)
+	GameState.enemy_killed(e["data"])
+	_spawn_item("xp", e["pos"], XP_ORB_LIFE)
 
 
-func _update_piles(delta: float) -> void:
+func _update_items(delta: float) -> void:
 	var pickup := PICKUP_BASE + GameState.pickup_bonus
-	for i in range(_piles.size() - 1, -1, -1):
-		var p := _piles[i]
-		if float(p["life"]) >= 0.0:
-			p["life"] = float(p["life"]) - delta
-			if float(p["life"]) <= 0.0:
-				_piles.remove_at(i)
+	for i in range(_items.size() - 1, -1, -1):
+		var it := _items[i]
+		if float(it["life"]) >= 0.0:
+			it["life"] = float(it["life"]) - delta
+			if float(it["life"]) <= 0.0:
+				_items.remove_at(i)
 				continue
-		var pos: Vector2 = p["pos"]
+		var pos: Vector2 = it["pos"]
 		if pos.distance_to(_player_pos) <= pickup:
-			GameState.add_scrap(float(p["value"]))
-			_piles.remove_at(i)
+			_items.remove_at(i)
+			_collect(String(it["kind"]))
+			if not _can_play():
+				break
+
+
+func _collect(kind: String) -> void:
+	match kind:
+		"crystal":
+			GameState.collect_crystal()
+		"sap":
+			GameState.collect_sap()
+		"xp":
+			GameState.collect_xp()
 
 
 func _update_spawns(delta: float) -> void:
@@ -274,15 +302,17 @@ func _update_spawns(delta: float) -> void:
 		_spawn_enemy()
 		_spawn_timer = lerpf(SPAWN_INTERVAL_START, SPAWN_INTERVAL_END, progress)
 
-	_pile_timer -= delta
-	if _pile_timer <= 0.0:
-		_pile_timer = BASE_PILE_INTERVAL
-		var base_count := 0
-		for p in _piles:
-			if float(p["life"]) < 0.0:
-				base_count += 1
-		if base_count < BASE_PILE_CAP:
-			_spawn_pile(_random_point(), BASE_PILE_VALUE, -1.0)
+	_crystal_timer -= delta
+	if _crystal_timer <= 0.0:
+		_crystal_timer = CRYSTAL_INTERVAL
+		if _count_permanent("crystal") < CRYSTAL_CAP:
+			_spawn_item("crystal", _random_point(), -1.0)
+
+	_sap_timer -= delta
+	if _sap_timer <= 0.0:
+		_sap_timer = SAP_INTERVAL
+		if _count_permanent("sap") < SAP_CAP:
+			_spawn_item("sap", _random_point(), -1.0)
 
 
 # Todos os inimigos perseguem. O ataque só acerta se não vier da frente do explorador.
@@ -344,10 +374,8 @@ func _draw() -> void:
 
 	_draw_portal()
 
-	if _scrap_tex:
-		for p in _piles:
-			var pos: Vector2 = p["pos"]
-			draw_texture_rect(_scrap_tex, Rect2(pos - Vector2(24, 24), Vector2(48, 48)), false)
+	for it in _items:
+		_draw_item(it)
 
 	for e in _enemies:
 		_draw_enemy(e)
@@ -364,6 +392,23 @@ func _draw() -> void:
 		draw_circle(_anchor, JOY_RADIUS, Color(1, 1, 1, 0.08))
 		draw_arc(_anchor, JOY_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
 		draw_circle(knob, 34.0, Color(1, 1, 1, 0.35))
+
+
+func _draw_item(it: Dictionary) -> void:
+	var pos: Vector2 = it["pos"]
+	match String(it["kind"]):
+		"crystal":
+			if _crystal_tex:
+				draw_texture_rect(_crystal_tex, Rect2(pos - Vector2(24, 24), Vector2(48, 48)), false)
+		"sap":
+			draw_circle(pos + Vector2(0, 4), 14.0, Color(0, 0, 0, 0.3))
+			draw_circle(pos, 14.0, Color("#6bbf59"))
+			draw_circle(pos + Vector2(-4, -4), 4.0, Color(1, 1, 1, 0.6))
+		"xp":
+			var diamond := PackedVector2Array([
+				pos + Vector2(0, -12), pos + Vector2(10, 0), pos + Vector2(0, 12), pos + Vector2(-10, 0),
+			])
+			draw_colored_polygon(diamond, Color("#7fb3e0"))
 
 
 func _draw_enemy(e: Dictionary) -> void:

@@ -1,6 +1,6 @@
 extends Control
 
-# Interface do roguelike: tela base com meta-progressão, HUD do bioma (tempo, pontos, sucata),
+# Interface do roguelike: tela base com meta-progressão, HUD do bioma (tempo, portal, pontos, XP),
 # escolha de melhoria ao subir de nível, oficina e loja do portal, e resumo da run.
 
 const GOLD := Color("#f2c14e")
@@ -278,27 +278,23 @@ func _show_workshop() -> void:
 	var col: VBoxContainer = _workshop["col"]
 	_clear(col)
 	_add_label(col, "Portal do bioma", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	_add_label(col, "Sucata: %d    Vida: %d/%d" % [int(GameState.scrap), int(GameState.hp), int(GameState.max_hp())],
+	_add_label(col, "Pontos: %d    Vida: %d/%d" % [GameState.points, int(GameState.hp), int(GameState.max_hp())],
 		28, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 
 	_add_label(col, "Habilidades", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	for ability in RunData.ABILITIES:
 		var id: String = ability["id"]
 		var owned := GameState.owned_abilities.has(id)
-		var text := "%s — %s\n%d sucata%s" % [
+		var text := "%s — %s\n%d pontos%s" % [
 			ability["name"], ability["desc"], int(ability["cost"]), "  (adquirida)" if owned else ""]
 		var b := _add_button(col, text)
-		b.disabled = owned or GameState.scrap < float(ability["cost"])
+		b.disabled = owned or GameState.points < int(ability["cost"])
 		b.pressed.connect(_on_buy_ability.bind(id))
 
 	_add_label(col, "Suprimentos", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	var repair := _add_button(col, "Reparar +%d de vida  —  %d sucata" % [int(GameState.REPAIR_HP), GameState.REPAIR_COST])
-	repair.disabled = GameState.scrap < GameState.REPAIR_COST
+	var repair := _add_button(col, "Reparar +%d de vida  —  %d pontos" % [int(GameState.REPAIR_HP), GameState.REPAIR_COST])
+	repair.disabled = GameState.points < GameState.REPAIR_COST
 	repair.pressed.connect(_on_repair)
-
-	var drone := _add_button(col, "Drone de coleta  —  %d sucata  (ativos: %d)" % [GameState.drone_cost(), GameState.drones])
-	drone.disabled = GameState.scrap < GameState.drone_cost()
-	drone.pressed.connect(_on_buy_drone)
 
 	var last_biome := GameState.floor_index + 1 >= RunData.PLAYABLE_BIOMES
 	var go := _add_button(col, "Concluir o bioma" if last_biome else "Descer para o próximo bioma")
@@ -314,11 +310,6 @@ func _on_buy_ability(id: String) -> void:
 
 func _on_repair() -> void:
 	GameState.repair()
-	_show_workshop()
-
-
-func _on_buy_drone() -> void:
-	GameState.buy_drone()
 	_show_workshop()
 
 
@@ -344,19 +335,21 @@ func _on_run_ended(summary: Dictionary) -> void:
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d: %s    Tempo %s\nPontos %d/%d    Nível %d    Vida %d/%d\nSucata %d    Força %d    Agilidade %d    Drones %d" % [
+	_hud.text = "Bioma %d: %s    Tempo %s\nPortal %d/%d    Pontos %d    Nível %d (XP %d/%d)\nVida %d/%d    Força %d    Agilidade %d    Espada %d" % [
 		GameState.floor_index + 1,
 		GameState.zone()["name"],
 		GameState.time_text(),
+		GameState.portal_progress,
+		RunData.PORTAL_TARGET,
 		GameState.points,
-		RunData.POINTS_TARGET,
 		GameState.level,
+		GameState.xp,
+		GameState.xp_need,
 		int(GameState.hp),
 		int(GameState.max_hp()),
-		int(GameState.scrap),
 		GameState.run_force,
 		GameState.run_agi,
-		GameState.drones,
+		GameState.sword_level + 1,
 	]
 
 	_base_stats.text = "Fragmentos: %d    Melhor bioma: %d    Runs: %d" % [

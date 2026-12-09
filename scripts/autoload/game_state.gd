@@ -1,7 +1,9 @@
 extends Node
 
 # Estado do roguelike. Meta-progressão (fragmentos e melhorias permanentes) é salva;
-# a run atual é volátil. Cada bioma tem tempo limite e uma meta de pontos para liberar o portal.
+# a run atual é volátil. Cristais espalhados pelo mapa dão pontos, que são gastos na loja do portal.
+# O portal libera quando o bioma acumula pontos suficientes coletados. Criaturas derrotadas
+# soltam orbes de XP; cada orbe coletado dá 1 de XP, e ao completar o XP o jogador escolhe uma melhoria.
 
 signal changed
 signal message(text: String)
@@ -15,15 +17,13 @@ signal workshop_closed
 
 const SAVE_PATH := "user://save.json"
 const SAVE_INTERVAL := 30.0
-const DRONE_RATE := 0.5
-const DRONE_COST := 15
-const CRAFT_GROWTH := 1.5
 const REPAIR_COST := 25
 const REPAIR_HP := 30.0
+const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
 const XP_FIRST := 3
 const META_BASE_COST := 2
-const SCRAP_START_BONUS := 30.0
+const START_POINTS_BONUS := 30
 const ENGINE_BONUS := 0.25
 const MAGNET_BONUS := 60.0
 const SWORD_BASE_COOLDOWN := 0.9      # segundos entre golpes da espada, sem melhorias
@@ -33,7 +33,7 @@ const SWORD_SPEED_STEP := 0.25        # cada melhoria de espada aumenta a veloci
 var fragments := 0
 var best_floor := 0
 var runs_played := 0
-var meta: Dictionary = {"force": 0, "vitality": 0, "agility": 0, "scrap": 0}
+var meta: Dictionary = {"force": 0, "vitality": 0, "agility": 0, "points": 0}
 var last_summary: Dictionary = {}
 
 # Run atual (não é salva)
@@ -42,19 +42,18 @@ var paused := false
 var floor_index := 0
 var floors_cleared := 0
 var kills := 0
-var points := 0
+var points := 0            # pontos disponíveis para gastar na loja
+var portal_progress := 0   # pontos coletados neste bioma (libera o portal)
 var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
 var xp := 0
 var xp_need := XP_FIRST
 var pending_levels := 0
-var scrap := 0.0
 var run_force := 2
 var run_vit := 3
 var run_agi := 1
 var hp := 30.0
-var harvest := 1.0
-var drones := 0
+var harvest_bonus := 0     # pontos extras por cristal
 var lifesteal := 0.0
 var pickup_bonus := 0.0
 var speed_bonus := 0.0
@@ -89,7 +88,7 @@ func zone() -> Dictionary:
 
 
 func portal_open() -> bool:
-	return points >= RunData.POINTS_TARGET
+	return portal_progress >= RunData.PORTAL_TARGET
 
 
 func time_text() -> String:
@@ -105,14 +104,14 @@ func start_run() -> void:
 	floor_index = 0
 	floors_cleared = 0
 	kills = 0
-	points = 0
+	points = int(meta["points"]) * START_POINTS_BONUS
+	portal_progress = 0
 	biome_time_left = RunData.BIOME_TIME
 	level = 1
 	xp = 0
 	xp_need = XP_FIRST
 	pending_levels = 0
-	harvest = 1.0
-	drones = 0
+	harvest_bonus = 0
 	lifesteal = 0.0
 	pickup_bonus = 0.0
 	speed_bonus = 0.0
@@ -122,11 +121,10 @@ func start_run() -> void:
 	run_vit = 3 + int(meta["vitality"])
 	run_agi = 1 + int(meta["agility"])
 	hp = max_hp()
-	scrap = float(meta["scrap"]) * SCRAP_START_BONUS
 	runs_played += 1
 	run_started.emit()
 	floor_changed.emit(floor_index)
-	message.emit("Bioma 1: chegue a %d pontos para abrir o portal." % RunData.POINTS_TARGET)
+	message.emit("Bioma 1: colete %d pontos de cristal para abrir o portal." % RunData.PORTAL_TARGET)
 	changed.emit()
 
 
@@ -154,6 +152,7 @@ func end_run(victory: bool, reason := "") -> void:
 
 
 # Sai do bioma pelo portal. No bioma 1 isso encerra a run como vitória.
+# Os pontos acumulados continuam disponíveis; só o progresso do portal recomeça.
 func descend() -> void:
 	if not run_active or not paused:
 		return
@@ -163,7 +162,7 @@ func descend() -> void:
 		end_run(true, "vitoria")
 		return
 	floor_index += 1
-	points = 0
+	portal_progress = 0
 	biome_time_left = RunData.BIOME_TIME
 	paused = false
 	floor_changed.emit(floor_index)
@@ -178,14 +177,30 @@ func open_workshop() -> void:
 	workshop_opened.emit()
 
 
-# ---------- Mundo ----------
+# ---------- Coleta no mapa ----------
 
-func drop_value(enemy: Dictionary) -> float:
-	return float(enemy["hp"]) * 0.2 * float(zone()["rate"])
+func crystal_value() -> int:
+	return 1 + harvest_bonus
 
 
-func add_scrap(amount: float) -> void:
-	scrap += amount * harvest
+func collect_crystal() -> void:
+	var was_open := portal_open()
+	var value := crystal_value()
+	points += value
+	portal_progress += value
+	if not was_open and portal_open():
+		message.emit("Portal liberado!")
+	changed.emit()
+
+
+func collect_sap() -> void:
+	hp = minf(max_hp(), hp + SAP_HEAL)
+	changed.emit()
+
+
+# Cada orbe de XP vale 1 de XP. Ao completar o nível, o jogador escolhe uma melhoria.
+func collect_xp() -> void:
+	_add_xp(1)
 	changed.emit()
 
 
@@ -197,13 +212,9 @@ func sword_cooldown() -> float:
 # Chamado pelo mundo quando um inimigo morre por golpes da espada.
 func enemy_killed(enemy: Dictionary) -> void:
 	kills += 1
-	points = mini(points + 1, RunData.POINTS_TARGET)
 	if lifesteal > 0.0:
 		hp = minf(max_hp(), hp + lifesteal)
 	message.emit("%s derrotado." % enemy["name"])
-	if points == RunData.POINTS_TARGET:
-		message.emit("Portal liberado!")
-	_add_xp(1)
 	changed.emit()
 
 
@@ -248,9 +259,7 @@ func pick_upgrade(id: String) -> void:
 		"agility":
 			run_agi += 1
 		"harvest":
-			harvest += 0.25
-		"drone":
-			drones += 1
+			harvest_bonus += 1
 		"lifesteal":
 			lifesteal += 5.0
 		"sword":
@@ -270,11 +279,11 @@ func buy_ability(id: String) -> bool:
 	var data := _find_ability(id)
 	if data.is_empty() or owned_abilities.has(id):
 		return false
-	var cost := float(data["cost"])
-	if scrap < cost:
-		message.emit("Sucata insuficiente para %s." % data["name"])
+	var cost := int(data["cost"])
+	if points < cost:
+		message.emit("Pontos insuficientes para %s." % data["name"])
 		return false
-	scrap -= cost
+	points -= cost
 	owned_abilities.append(id)
 	match id:
 		"magnet":
@@ -297,26 +306,11 @@ func _find_ability(id: String) -> Dictionary:
 	return {}
 
 
-func drone_cost() -> int:
-	return int(float(DRONE_COST) * pow(CRAFT_GROWTH, drones))
-
-
-func buy_drone() -> bool:
-	if scrap < drone_cost():
-		message.emit("Sucata insuficiente para o drone.")
-		return false
-	scrap -= drone_cost()
-	drones += 1
-	message.emit("Drone de coleta ativo.")
-	changed.emit()
-	return true
-
-
 func repair() -> bool:
-	if scrap < REPAIR_COST:
-		message.emit("Sucata insuficiente para reparar.")
+	if points < REPAIR_COST:
+		message.emit("Pontos insuficientes para reparar.")
 		return false
-	scrap -= REPAIR_COST
+	points -= REPAIR_COST
 	hp = minf(max_hp(), hp + REPAIR_HP)
 	changed.emit()
 	return true
@@ -351,8 +345,6 @@ func _process(delta: float) -> void:
 			biome_time_left = 0.0
 			end_run(false, "tempo")
 			return
-		if drones > 0:
-			scrap += drones * DRONE_RATE * float(zone()["rate"]) * harvest * delta
 
 	_emit_timer += delta
 	if _emit_timer >= 0.25:
@@ -391,9 +383,10 @@ func load_game() -> void:
 	best_floor = int(parsed.get("best_floor", 0))
 	runs_played = int(parsed.get("runs_played", 0))
 
+	# Mantém só as chaves atuais da meta-progressão; chaves antigas de saves anteriores são ignoradas.
 	var saved_meta: Dictionary = parsed.get("meta", {})
-	for key in saved_meta:
-		meta[key] = int(saved_meta[key])
+	for key in meta.keys():
+		meta[key] = int(saved_meta.get(key, meta[key]))
 
 	var saved_last: Dictionary = parsed.get("last_summary", {})
 	last_summary = saved_last
