@@ -444,9 +444,20 @@ func _draw_sword() -> void:
 		return
 	var start := _swing_angle - SWORD_HALF_ARC
 	var current := start + clampf(_swing_t, 0.0, 1.0) * SWORD_HALF_ARC * 2.0
-	draw_arc(_player_pos, SWORD_RANGE, start, current, 16, Color(1, 1, 1, 0.35), 10.0)
-	var tip := _player_pos + Vector2.from_angle(current) * SWORD_RANGE
-	draw_line(_player_pos, tip, Color("#dfe6f0"), 6.0)
+
+	# Rastro do golpe: um setor que sai do próprio explorador até o alcance da espada.
+	var trail := PackedVector2Array([_player_pos])
+	var steps := 12
+	for i in steps + 1:
+		var a := lerpf(start, current, float(i) / steps)
+		trail.append(_player_pos + Vector2.from_angle(a) * SWORD_RANGE)
+	draw_colored_polygon(trail, Color(1, 1, 1, 0.18))
+
+	# Lâmina presa à mão do explorador, na direção atual do golpe.
+	var dir := Vector2.from_angle(current)
+	var hand := _player_pos + dir * 14.0
+	draw_line(hand, _player_pos + dir * SWORD_RANGE, Color("#dfe6f0"), 6.0)
+	draw_circle(hand, 5.0, Color("#8e5ea2"))
 
 
 func _draw_portal() -> void:
