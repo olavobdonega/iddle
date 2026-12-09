@@ -30,7 +30,7 @@ const LEVEL_UPGRADES := [
 	{"id": "stride", "name": "Passos leves", "desc": "+15% de velocidade de movimento"},
 	{"id": "armor", "name": "Couraça", "desc": "+2 de defesa contra ataques"},
 	{"id": "regen", "name": "Regeneração", "desc": "Recupera 0,5 de vida por segundo"},
-	{"id": "wisdom", "name": "Sabedoria", "desc": "Orbes de XP valem 1 de XP a mais"},
+	{"id": "wisdom", "name": "Sabedoria", "desc": "Cada cristal dá 1 de XP a mais"},
 ]
 
 # Melhorias permanentes compradas com fragmentos entre as runs.

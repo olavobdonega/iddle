@@ -62,7 +62,7 @@ var reach_bonus := 0.0      # alcance extra da espada, em pixels
 var arc_bonus := 0.0        # abertura extra do golpe, em radianos
 var armor := 0.0            # defesa extra contra ataques
 var regen := 0.0            # vida recuperada por segundo
-var xp_orb_value := 1       # XP por orbe coletado
+var xp_per_crystal := 1     # XP por cristal coletado
 var owned_abilities: Array[String] = []
 
 var _save_timer := 0.0
@@ -125,7 +125,7 @@ func start_run() -> void:
 	arc_bonus = 0.0
 	armor = 0.0
 	regen = 0.0
-	xp_orb_value = 1
+	xp_per_crystal = 1
 	owned_abilities.clear()
 	run_force = 2 + int(meta["force"])
 	run_vit = 3 + int(meta["vitality"])
@@ -197,6 +197,7 @@ func collect_crystal() -> void:
 	var was_open := portal_open()
 	var value := crystal_value()
 	portal_progress += value
+	_add_xp(xp_per_crystal)
 	if not was_open and portal_open():
 		message.emit("Portal liberado!")
 	changed.emit()
@@ -207,10 +208,9 @@ func collect_sap() -> void:
 	changed.emit()
 
 
-# Orbe: vira moeda para comprar habilidades e também dá XP. Ao completar o nível, o jogador escolhe uma melhoria.
+# Orbe: moeda para comprar habilidades na loja do portal.
 func collect_orb() -> void:
 	orbs += 1
-	_add_xp(xp_orb_value)
 	changed.emit()
 
 
@@ -285,7 +285,7 @@ func pick_upgrade(id: String) -> void:
 		"regen":
 			regen += 0.5
 		"wisdom":
-			xp_orb_value += 1
+			xp_per_crystal += 1
 	pending_levels -= 1
 	if pending_levels > 0:
 		_offer_upgrades()
