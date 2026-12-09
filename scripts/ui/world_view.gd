@@ -227,6 +227,15 @@ func _move_player(delta: float) -> void:
 	_facing_dir = dir
 
 
+# Alcance e abertura da espada, já somados às melhorias escolhidas na run.
+func _reach() -> float:
+	return SWORD_RANGE + GameState.reach_bonus
+
+
+func _half_arc() -> float:
+	return SWORD_HALF_ARC + GameState.arc_bonus
+
+
 # A espada golpeia automaticamente na direção em que o explorador está virado.
 func _update_sword(delta: float) -> void:
 	if _swing_t >= 0.0:
@@ -249,9 +258,9 @@ func _strike() -> void:
 		if not e["alive"]:
 			continue
 		var to_enemy: Vector2 = e["pos"] - _player_pos
-		if to_enemy.length() > SWORD_RANGE:
+		if to_enemy.length() > _reach():
 			continue
-		if absf(angle_difference(facing_angle, to_enemy.angle())) > SWORD_HALF_ARC:
+		if absf(angle_difference(facing_angle, to_enemy.angle())) > _half_arc():
 			continue
 		if GameState.zone().get("one_hit", false):
 			e["hp"] = 0.0
@@ -442,21 +451,21 @@ func _draw_player() -> void:
 func _draw_sword() -> void:
 	if _swing_t < 0.0:
 		return
-	var start := _swing_angle - SWORD_HALF_ARC
-	var current := start + clampf(_swing_t, 0.0, 1.0) * SWORD_HALF_ARC * 2.0
+	var start := _swing_angle - _half_arc()
+	var current := start + clampf(_swing_t, 0.0, 1.0) * _half_arc() * 2.0
 
 	# Rastro do golpe: um setor que sai do próprio explorador até o alcance da espada.
 	var trail := PackedVector2Array([_player_pos])
 	var steps := 12
 	for i in steps + 1:
 		var a := lerpf(start, current, float(i) / steps)
-		trail.append(_player_pos + Vector2.from_angle(a) * SWORD_RANGE)
+		trail.append(_player_pos + Vector2.from_angle(a) * _reach())
 	draw_colored_polygon(trail, Color(1, 1, 1, 0.18))
 
 	# Lâmina presa à mão do explorador, na direção atual do golpe.
 	var dir := Vector2.from_angle(current)
 	var hand := _player_pos + dir * 14.0
-	draw_line(hand, _player_pos + dir * SWORD_RANGE, Color("#dfe6f0"), 6.0)
+	draw_line(hand, _player_pos + dir * _reach(), Color("#dfe6f0"), 6.0)
 	draw_circle(hand, 5.0, Color("#8e5ea2"))
 
 

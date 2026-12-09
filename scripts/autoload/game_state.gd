@@ -58,6 +58,11 @@ var lifesteal := 0.0
 var pickup_bonus := 0.0
 var speed_bonus := 0.0
 var sword_level := 0
+var reach_bonus := 0.0      # alcance extra da espada, em pixels
+var arc_bonus := 0.0        # abertura extra do golpe, em radianos
+var armor := 0.0            # defesa extra contra ataques
+var regen := 0.0            # vida recuperada por segundo
+var xp_orb_value := 1       # XP por orbe coletado
 var owned_abilities: Array[String] = []
 
 var _save_timer := 0.0
@@ -80,7 +85,7 @@ func player_atk() -> float:
 
 
 func player_def() -> float:
-	return run_agi * 1.0
+	return run_agi * 1.0 + armor
 
 
 func zone() -> Dictionary:
@@ -116,6 +121,11 @@ func start_run() -> void:
 	pickup_bonus = 0.0
 	speed_bonus = 0.0
 	sword_level = 0
+	reach_bonus = 0.0
+	arc_bonus = 0.0
+	armor = 0.0
+	regen = 0.0
+	xp_orb_value = 1
 	owned_abilities.clear()
 	run_force = 2 + int(meta["force"])
 	run_vit = 3 + int(meta["vitality"])
@@ -200,7 +210,7 @@ func collect_sap() -> void:
 
 # Cada orbe de XP vale 1 de XP. Ao completar o nível, o jogador escolhe uma melhoria.
 func collect_xp() -> void:
-	_add_xp(1)
+	_add_xp(xp_orb_value)
 	changed.emit()
 
 
@@ -264,6 +274,18 @@ func pick_upgrade(id: String) -> void:
 			lifesteal += 5.0
 		"sword":
 			sword_level += 1
+		"reach":
+			reach_bonus += 18.0
+		"arc":
+			arc_bonus += deg_to_rad(15.0)
+		"stride":
+			speed_bonus += 0.15
+		"armor":
+			armor += 2.0
+		"regen":
+			regen += 0.5
+		"wisdom":
+			xp_orb_value += 1
 	pending_levels -= 1
 	if pending_levels > 0:
 		_offer_upgrades()
@@ -341,6 +363,7 @@ func buy_meta(id: String) -> bool:
 func _process(delta: float) -> void:
 	if run_active and not paused:
 		biome_time_left -= delta
+		hp = minf(max_hp(), hp + regen * delta)
 		if biome_time_left <= 0.0:
 			biome_time_left = 0.0
 			end_run(false, "tempo")

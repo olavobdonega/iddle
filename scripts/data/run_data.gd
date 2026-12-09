@@ -25,6 +25,12 @@ const LEVEL_UPGRADES := [
 	{"id": "harvest", "name": "Garimpeiro", "desc": "Cada cristal vale 1 ponto a mais"},
 	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada criatura derrotada"},
 	{"id": "sword", "name": "Espada veloz", "desc": "+25% de velocidade de ataque da espada"},
+	{"id": "reach", "name": "Espada longa", "desc": "+18 de alcance da espada"},
+	{"id": "arc", "name": "Arco amplo", "desc": "+15° de abertura no golpe da espada"},
+	{"id": "stride", "name": "Passos leves", "desc": "+15% de velocidade de movimento"},
+	{"id": "armor", "name": "Couraça", "desc": "+2 de defesa contra ataques"},
+	{"id": "regen", "name": "Regeneração", "desc": "Recupera 0,5 de vida por segundo"},
+	{"id": "wisdom", "name": "Sabedoria", "desc": "Orbes de XP valem 1 de XP a mais"},
 ]
 
 # Melhorias permanentes compradas com fragmentos entre as runs.
