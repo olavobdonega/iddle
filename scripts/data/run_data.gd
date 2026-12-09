@@ -38,5 +38,5 @@ const META_UPGRADES := [
 	{"id": "force", "name": "Força inicial", "desc": "+1 de Força em toda run"},
 	{"id": "vitality", "name": "Vida inicial", "desc": "+10 de vida em toda run"},
 	{"id": "agility", "name": "Agilidade inicial", "desc": "+1 de Agilidade em toda run"},
-	{"id": "points", "name": "Pontos iniciais", "desc": "+30 pontos no início da run"},
+	{"id": "points", "name": "Orbes iniciais", "desc": "+30 orbes no início da run"},
 ]

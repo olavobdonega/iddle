@@ -23,7 +23,7 @@ const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
 const XP_FIRST := 3
 const META_BASE_COST := 2
-const START_POINTS_BONUS := 30
+const START_ORBS_BONUS := 30
 const ENGINE_BONUS := 0.25
 const MAGNET_BONUS := 60.0
 const SWORD_BASE_COOLDOWN := 0.9      # segundos entre golpes da espada, sem melhorias
@@ -42,7 +42,7 @@ var paused := false
 var floor_index := 0
 var floors_cleared := 0
 var kills := 0
-var points := 0            # pontos disponíveis para gastar na loja
+var orbs := 0              # orbes disponíveis para gastar na loja
 var portal_progress := 0   # pontos coletados neste bioma (libera o portal)
 var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
@@ -109,7 +109,7 @@ func start_run() -> void:
 	floor_index = 0
 	floors_cleared = 0
 	kills = 0
-	points = int(meta["points"]) * START_POINTS_BONUS
+	orbs = int(meta["points"]) * START_ORBS_BONUS
 	portal_progress = 0
 	biome_time_left = RunData.BIOME_TIME
 	level = 1
@@ -196,7 +196,6 @@ func crystal_value() -> int:
 func collect_crystal() -> void:
 	var was_open := portal_open()
 	var value := crystal_value()
-	points += value
 	portal_progress += value
 	if not was_open and portal_open():
 		message.emit("Portal liberado!")
@@ -208,8 +207,9 @@ func collect_sap() -> void:
 	changed.emit()
 
 
-# Cada orbe de XP vale 1 de XP. Ao completar o nível, o jogador escolhe uma melhoria.
-func collect_xp() -> void:
+# Orbe: vira moeda para comprar habilidades e também dá XP. Ao completar o nível, o jogador escolhe uma melhoria.
+func collect_orb() -> void:
+	orbs += 1
 	_add_xp(xp_orb_value)
 	changed.emit()
 
@@ -302,10 +302,10 @@ func buy_ability(id: String) -> bool:
 	if data.is_empty() or owned_abilities.has(id):
 		return false
 	var cost := int(data["cost"])
-	if points < cost:
-		message.emit("Pontos insuficientes para %s." % data["name"])
+	if orbs < cost:
+		message.emit("Orbes insuficientes para %s." % data["name"])
 		return false
-	points -= cost
+	orbs -= cost
 	owned_abilities.append(id)
 	match id:
 		"magnet":
@@ -329,10 +329,10 @@ func _find_ability(id: String) -> Dictionary:
 
 
 func repair() -> bool:
-	if points < REPAIR_COST:
-		message.emit("Pontos insuficientes para reparar.")
+	if orbs < REPAIR_COST:
+		message.emit("Orbes insuficientes para reparar.")
 		return false
-	points -= REPAIR_COST
+	orbs -= REPAIR_COST
 	hp = minf(max_hp(), hp + REPAIR_HP)
 	changed.emit()
 	return true

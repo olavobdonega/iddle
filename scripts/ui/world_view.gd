@@ -30,7 +30,8 @@ const CRYSTAL_INTERVAL := 18.0         # segundos entre cristais novos
 const SAP_BASE_COUNT := 2
 const SAP_CAP := 3
 const SAP_INTERVAL := 30.0
-const XP_ORB_LIFE := 30.0              # orbe de XP some se não for coletado a tempo
+const DROP_LIFE := 30.0                # itens soltos por inimigos somem se não forem coletados a tempo
+const ORB_DROP_CHANCE := 0.4           # chance de um inimigo também soltar um orbe
 const ENEMIES_START := 10
 const ENEMIES_END := 28
 const SPAWN_INTERVAL_START := 4.0
@@ -46,7 +47,7 @@ var _knob := Vector2.ZERO
 var _camera := Vector2.ZERO
 var _base_color := Color.BLACK
 var _decor: Array[Dictionary] = []
-var _items: Array[Dictionary] = []      # {kind: "crystal"|"sap"|"xp", pos, life}; life < 0 = permanente
+var _items: Array[Dictionary] = []      # {kind: "crystal"|"sap"|"orb", pos, life}; life < 0 = permanente
 var _enemies: Array[Dictionary] = []    # {data, pos, hp, max_hp, speed, cd, color, alive}
 var _rng := RandomNumberGenerator.new()
 var _spawn_timer := 0.0
@@ -271,11 +272,14 @@ func _strike() -> void:
 			_kill(e)
 
 
-# A criatura morta solta um orbe de XP no lugar onde caiu.
+# A criatura morta sempre solta um cristal e, às vezes, um orbe, no lugar onde caiu.
 func _kill(e: Dictionary) -> void:
 	e["alive"] = false
 	GameState.enemy_killed(e["data"])
-	_spawn_item("xp", e["pos"], XP_ORB_LIFE)
+	var pos: Vector2 = e["pos"]
+	_spawn_item("crystal", pos, DROP_LIFE)
+	if _rng.randf() < ORB_DROP_CHANCE:
+		_spawn_item("orb", pos + Vector2(14.0, 0.0), DROP_LIFE)
 
 
 func _update_items(delta: float) -> void:
@@ -301,8 +305,8 @@ func _collect(kind: String) -> void:
 			GameState.collect_crystal()
 		"sap":
 			GameState.collect_sap()
-		"xp":
-			GameState.collect_xp()
+		"orb":
+			GameState.collect_orb()
 
 
 func _update_spawns(delta: float) -> void:
@@ -416,7 +420,7 @@ func _draw_item(it: Dictionary) -> void:
 			draw_circle(pos + Vector2(0, 4), 14.0, Color(0, 0, 0, 0.3))
 			draw_circle(pos, 14.0, Color("#6bbf59"))
 			draw_circle(pos + Vector2(-4, -4), 4.0, Color(1, 1, 1, 0.6))
-		"xp":
+		"orb":
 			var diamond := PackedVector2Array([
 				pos + Vector2(0, -12), pos + Vector2(10, 0), pos + Vector2(0, 12), pos + Vector2(-10, 0),
 			])

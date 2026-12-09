@@ -278,22 +278,22 @@ func _show_workshop() -> void:
 	var col: VBoxContainer = _workshop["col"]
 	_clear(col)
 	_add_label(col, "Portal do bioma", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	_add_label(col, "Pontos: %d    Vida: %d/%d" % [GameState.points, int(GameState.hp), int(GameState.max_hp())],
+	_add_label(col, "Orbes: %d    Vida: %d/%d" % [GameState.orbs, int(GameState.hp), int(GameState.max_hp())],
 		28, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 
 	_add_label(col, "Habilidades", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	for ability in RunData.ABILITIES:
 		var id: String = ability["id"]
 		var owned := GameState.owned_abilities.has(id)
-		var text := "%s — %s\n%d pontos%s" % [
+		var text := "%s — %s\n%d orbes%s" % [
 			ability["name"], ability["desc"], int(ability["cost"]), "  (adquirida)" if owned else ""]
 		var b := _add_button(col, text)
-		b.disabled = owned or GameState.points < int(ability["cost"])
+		b.disabled = owned or GameState.orbs < int(ability["cost"])
 		b.pressed.connect(_on_buy_ability.bind(id))
 
 	_add_label(col, "Suprimentos", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	var repair := _add_button(col, "Reparar +%d de vida  —  %d pontos" % [int(GameState.REPAIR_HP), GameState.REPAIR_COST])
-	repair.disabled = GameState.points < GameState.REPAIR_COST
+	var repair := _add_button(col, "Reparar +%d de vida  —  %d orbes" % [int(GameState.REPAIR_HP), GameState.REPAIR_COST])
+	repair.disabled = GameState.orbs < GameState.REPAIR_COST
 	repair.pressed.connect(_on_repair)
 
 	var last_biome := GameState.floor_index + 1 >= RunData.PLAYABLE_BIOMES
@@ -335,13 +335,13 @@ func _on_run_ended(summary: Dictionary) -> void:
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d: %s    Tempo %s\nPortal %d/%d    Pontos %d    Nível %d (XP %d/%d)\nVida %d/%d    Força %d    Agilidade %d    Espada %d" % [
+	_hud.text = "Bioma %d: %s    Tempo %s\nPortal %d/%d    Orbes %d    Nível %d (XP %d/%d)\nVida %d/%d    Força %d    Agilidade %d    Espada %d" % [
 		GameState.floor_index + 1,
 		GameState.zone()["name"],
 		GameState.time_text(),
 		GameState.portal_progress,
 		RunData.PORTAL_TARGET,
-		GameState.points,
+		GameState.orbs,
 		GameState.level,
 		GameState.xp,
 		GameState.xp_need,
