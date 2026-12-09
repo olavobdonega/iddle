@@ -1,19 +1,23 @@
 class_name RunData
 extends RefCounted
 
-# Dados do roguelike: chefes por bioma, melhorias ao subir de nível e melhorias permanentes.
+# Dados do roguelike: regras de cada bioma, habilidades da loja, melhorias de nível e melhorias permanentes.
 
-const FLOOR_COUNT := 5
+const FLOOR_COUNT := 5          # biomas planejados no total
+const PLAYABLE_BIOMES := 1      # biomas já jogáveis (foco atual: bioma 1)
+const BIOME_TIME := 17.0 * 60.0 # duração de cada bioma em segundos (15 a 20 minutos)
+const POINTS_TARGET := 25       # pontos necessários para liberar o portal
 const META_MAX := 5
 
-const BOSSES := [
-	{"name": "Guardião de sucata", "hp": 45, "atk": 3, "def": 1},
-	{"name": "Matriarca da floresta", "hp": 90, "atk": 6, "def": 2},
-	{"name": "Colosso de cristal", "hp": 150, "atk": 8, "def": 4},
-	{"name": "Hidra do pântano", "hp": 220, "atk": 11, "def": 6},
-	{"name": "Coração do vulcão", "hp": 320, "atk": 14, "def": 8},
+# Habilidades compradas na oficina com sucata (permanentes durante a run).
+const ABILITIES := [
+	{"id": "magnet", "name": "Imã de sucata", "cost": 40, "desc": "Coleta sucata de mais longe"},
+	{"id": "plating", "name": "Carapaça", "cost": 60, "desc": "+2 de Agilidade nesta run"},
+	{"id": "blade", "name": "Lâmina afiada", "cost": 60, "desc": "+2 de Força nesta run"},
+	{"id": "engine", "name": "Motor auxiliar", "cost": 50, "desc": "+25% de velocidade de movimento"},
 ]
 
+# Melhorias oferecidas nas escolhas de 3 cartas ao subir de nível.
 const LEVEL_UPGRADES := [
 	{"id": "force", "name": "Força +1", "desc": "+1 de Força nesta run"},
 	{"id": "vitality", "name": "Vitalidade +1", "desc": "+10 de vida máxima e cura de 10"},
@@ -23,6 +27,7 @@ const LEVEL_UPGRADES := [
 	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada vitória"},
 ]
 
+# Melhorias permanentes compradas com fragmentos entre as runs.
 const META_UPGRADES := [
 	{"id": "force", "name": "Força inicial", "desc": "+1 de Força em toda run"},
 	{"id": "vitality", "name": "Vida inicial", "desc": "+10 de vida em toda run"},

@@ -1,7 +1,7 @@
 extends Control
 
-# Interface do roguelike: tela base com meta-progressão, HUD da run,
-# modal de melhoria ao subir de nível, oficina do fim do bioma e resumo da run.
+# Interface do roguelike: tela base com meta-progressão, HUD do bioma (tempo, pontos, sucata),
+# escolha de melhoria ao subir de nível, oficina e loja do portal, e resumo da run.
 
 const GOLD := Color("#f2c14e")
 const TEXT := Color("#eef0f5")
@@ -9,6 +9,13 @@ const PANEL := Color(0.06, 0.07, 0.10, 0.92)
 const BUTTON := Color("#2b3142")
 const BUTTON_HOVER := Color("#3a4259")
 const BUTTON_DISABLED := Color("#1c2030")
+
+const REASON_TEXT := {
+	"vitoria": "Bioma concluído!",
+	"morte": "Você caiu no bioma.",
+	"tempo": "O tempo do bioma acabou.",
+	"desistencia": "Você desistiu da run.",
+}
 
 var _base: Control
 var _base_stats: Label
@@ -135,7 +142,7 @@ func _show_base() -> void:
 	_run_layer.visible = false
 	_hide_upgrades()
 	_hide_workshop()
-	_end.overlay.visible = false
+	_end["overlay"].visible = false
 	_rebuild_meta()
 
 
@@ -196,14 +203,18 @@ func _build_run_layer() -> void:
 	quit.offset_top = -110.0
 	quit.offset_right = 220.0
 	quit.offset_bottom = -20.0
-	quit.pressed.connect(GameState.end_run.bind(false))
+	quit.pressed.connect(_on_quit)
 	_run_layer.add_child(quit)
+
+
+func _on_quit() -> void:
+	GameState.end_run(false, "desistencia")
 
 
 func _on_run_started() -> void:
 	_base.visible = false
 	_run_layer.visible = true
-	_end.overlay.visible = false
+	_end["overlay"].visible = false
 	_hide_upgrades()
 	_hide_workshop()
 
@@ -225,18 +236,24 @@ func _make_overlay() -> Dictionary:
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	panel.offset_left = 24.0
-	panel.offset_top = 140.0
+	panel.offset_top = 120.0
 	panel.offset_right = -24.0
-	panel.offset_bottom = -140.0
+	panel.offset_bottom = -120.0
 	panel.add_theme_stylebox_override("panel", _panel_style())
 	overlay.add_child(panel)
 
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_child(scroll)
+
 	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", 14)
-	panel.add_child(col)
+	scroll.add_child(col)
 	return {"overlay": overlay, "col": col}
 
 
+# Escolha de 3 cartas ao subir de nível.
 func _show_upgrades(options: Array) -> void:
 	var col: VBoxContainer = _upgrade["col"]
 	_clear(col)
@@ -256,13 +273,25 @@ func _hide_upgrades() -> void:
 	_upgrade["overlay"].visible = false
 
 
+# Oficina e loja, abertas ao chegar no portal.
 func _show_workshop() -> void:
 	var col: VBoxContainer = _workshop["col"]
 	_clear(col)
-	_add_label(col, "Oficina do bioma", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Portal do bioma", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	_add_label(col, "Sucata: %d    Vida: %d/%d" % [int(GameState.scrap), int(GameState.hp), int(GameState.max_hp())],
 		28, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 
+	_add_label(col, "Habilidades", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	for ability in RunData.ABILITIES:
+		var id: String = ability["id"]
+		var owned := GameState.owned_abilities.has(id)
+		var text := "%s — %s\n%d sucata%s" % [
+			ability["name"], ability["desc"], int(ability["cost"]), "  (adquirida)" if owned else ""]
+		var b := _add_button(col, text)
+		b.disabled = owned or GameState.scrap < float(ability["cost"])
+		b.pressed.connect(_on_buy_ability.bind(id))
+
+	_add_label(col, "Suprimentos", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	var repair := _add_button(col, "Reparar +%d de vida  —  %d sucata" % [int(GameState.REPAIR_HP), GameState.REPAIR_COST])
 	repair.disabled = GameState.scrap < GameState.REPAIR_COST
 	repair.pressed.connect(_on_repair)
@@ -271,11 +300,16 @@ func _show_workshop() -> void:
 	drone.disabled = GameState.scrap < GameState.drone_cost()
 	drone.pressed.connect(_on_buy_drone)
 
-	var last_floor := GameState.floor_index >= RunData.FLOOR_COUNT - 1
-	var go := _add_button(col, "Concluir a run" if last_floor else "Descer para o próximo bioma")
+	var last_biome := GameState.floor_index + 1 >= RunData.PLAYABLE_BIOMES
+	var go := _add_button(col, "Concluir o bioma" if last_biome else "Descer para o próximo bioma")
 	go.pressed.connect(GameState.descend)
 
 	_workshop["overlay"].visible = true
+
+
+func _on_buy_ability(id: String) -> void:
+	GameState.buy_ability(id)
+	_show_workshop()
 
 
 func _on_repair() -> void:
@@ -295,8 +329,10 @@ func _hide_workshop() -> void:
 func _on_run_ended(summary: Dictionary) -> void:
 	var col: VBoxContainer = _end["col"]
 	_clear(col)
-	var title := "Vitória!" if summary["victory"] else "Você caiu"
+	var title := "Vitória!" if summary["victory"] else "Run encerrada"
 	_add_label(col, title, 44, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	var reason: String = REASON_TEXT.get(summary["reason"], "")
+	_add_label(col, reason, 30, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	_add_label(col, "Biomas concluídos: %d\nCriaturas derrotadas: %d\nNível alcançado: %d\n\nFragmentos ganhos: %d" % [
 		summary["floors"], summary["kills"], summary["level"], summary["earned"],
 	], 30, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
@@ -308,14 +344,16 @@ func _on_run_ended(summary: Dictionary) -> void:
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d/%d: %s\nVida %d/%d   Sucata %d   Nível %d\nForça %d   Agilidade %d   Drones %d" % [
+	_hud.text = "Bioma %d: %s    Tempo %s\nPontos %d/%d    Nível %d    Vida %d/%d\nSucata %d    Força %d    Agilidade %d    Drones %d" % [
 		GameState.floor_index + 1,
-		RunData.FLOOR_COUNT,
 		GameState.zone()["name"],
+		GameState.time_text(),
+		GameState.points,
+		RunData.POINTS_TARGET,
+		GameState.level,
 		int(GameState.hp),
 		int(GameState.max_hp()),
 		int(GameState.scrap),
-		GameState.level,
 		GameState.run_force,
 		GameState.run_agi,
 		GameState.drones,
@@ -330,10 +368,9 @@ func _refresh() -> void:
 	if GameState.last_summary.is_empty():
 		_base_last.text = "Nenhuma run concluída ainda."
 	else:
-		var s := GameState.last_summary
-		_base_last.text = "Última run: %s. Biomas %d, criaturas %d, +%d fragmentos." % [
+		var s: Dictionary = GameState.last_summary
+		_base_last.text = "Última run: %s. Criaturas %d, +%d fragmentos." % [
 			"vitória" if s["victory"] else "derrota",
-			int(s["floors"]),
 			int(s["kills"]),
 			int(s["earned"]),
 		]

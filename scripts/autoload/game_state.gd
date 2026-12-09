@@ -1,7 +1,7 @@
 extends Node
 
-# Estado do roguelike. A meta-progressão (fragmentos e melhorias permanentes) é salva;
-# a run atual é volátil e recomeça do zero a cada partida.
+# Estado do roguelike. Meta-progressão (fragmentos e melhorias permanentes) é salva;
+# a run atual é volátil. Cada bioma tem tempo limite e uma meta de pontos para liberar o portal.
 
 signal changed
 signal message(text: String)
@@ -24,6 +24,8 @@ const HP_PER_VIT := 10.0
 const XP_FIRST := 3
 const META_BASE_COST := 2
 const SCRAP_START_BONUS := 30.0
+const ENGINE_BONUS := 0.25
+const MAGNET_BONUS := 60.0
 
 # Meta-progressão (salva)
 var fragments := 0
@@ -38,11 +40,12 @@ var paused := false
 var floor_index := 0
 var floors_cleared := 0
 var kills := 0
+var points := 0
+var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
 var xp := 0
 var xp_need := XP_FIRST
 var pending_levels := 0
-var boss_defeated := false
 var scrap := 0.0
 var run_force := 2
 var run_vit := 3
@@ -51,6 +54,9 @@ var hp := 30.0
 var harvest := 1.0
 var drones := 0
 var lifesteal := 0.0
+var pickup_bonus := 0.0
+var speed_bonus := 0.0
+var owned_abilities: Array[String] = []
 
 var _save_timer := 0.0
 var _emit_timer := 0.0
@@ -79,6 +85,15 @@ func zone() -> Dictionary:
 	return Catalog.ZONES[floor_index]
 
 
+func portal_open() -> bool:
+	return points >= RunData.POINTS_TARGET
+
+
+func time_text() -> String:
+	var t := int(maxf(0.0, biome_time_left))
+	return "%02d:%02d" % [t / 60, t % 60]
+
+
 # ---------- Ciclo da run ----------
 
 func start_run() -> void:
@@ -87,14 +102,18 @@ func start_run() -> void:
 	floor_index = 0
 	floors_cleared = 0
 	kills = 0
+	points = 0
+	biome_time_left = RunData.BIOME_TIME
 	level = 1
 	xp = 0
 	xp_need = XP_FIRST
 	pending_levels = 0
-	boss_defeated = false
 	harvest = 1.0
 	drones = 0
 	lifesteal = 0.0
+	pickup_bonus = 0.0
+	speed_bonus = 0.0
+	owned_abilities.clear()
 	run_force = 2 + int(meta["force"])
 	run_vit = 3 + int(meta["vitality"])
 	run_agi = 1 + int(meta["agility"])
@@ -103,11 +122,11 @@ func start_run() -> void:
 	runs_played += 1
 	run_started.emit()
 	floor_changed.emit(floor_index)
-	message.emit("Nova run! Atravesse os %d biomas." % RunData.FLOOR_COUNT)
+	message.emit("Bioma 1: chegue a %d pontos para abrir o portal." % RunData.POINTS_TARGET)
 	changed.emit()
 
 
-func end_run(victory: bool) -> void:
+func end_run(victory: bool, reason := "") -> void:
 	if not run_active:
 		return
 	run_active = false
@@ -119,6 +138,7 @@ func end_run(victory: bool) -> void:
 	best_floor = maxi(best_floor, floors_cleared)
 	last_summary = {
 		"victory": victory,
+		"reason": reason,
 		"floors": floors_cleared,
 		"kills": kills,
 		"level": level,
@@ -129,47 +149,22 @@ func end_run(victory: bool) -> void:
 	changed.emit()
 
 
+# Sai do bioma pelo portal. No bioma 1 isso encerra a run como vitória.
 func descend() -> void:
 	if not run_active or not paused:
 		return
 	floors_cleared += 1
 	workshop_closed.emit()
-	if floor_index >= RunData.FLOOR_COUNT - 1:
-		end_run(true)
+	if floor_index + 1 >= RunData.PLAYABLE_BIOMES:
+		end_run(true, "vitoria")
 		return
 	floor_index += 1
-	boss_defeated = false
+	points = 0
+	biome_time_left = RunData.BIOME_TIME
 	paused = false
 	floor_changed.emit(floor_index)
 	message.emit("Você desce para %s." % zone()["name"])
 	changed.emit()
-
-
-# ---------- Mundo ----------
-
-func collect_scrap() -> void:
-	scrap += (2.0 + run_force * 0.5) * harvest * float(zone()["rate"])
-	changed.emit()
-
-
-# Combate automático. Vitória dá XP e sucata; derrota encerra a run.
-func resolve_fight(enemy: Dictionary, is_boss: bool) -> bool:
-	var result: Dictionary = Combat.fight(hp, player_atk(), player_def(), enemy)
-	hp = float(result["hp_left"])
-	if result["won"]:
-		kills += 1
-		var loot := float(enemy["hp"]) * 0.2 * float(zone()["rate"]) * harvest
-		scrap += loot
-		if lifesteal > 0.0:
-			hp = minf(max_hp(), hp + lifesteal)
-		if is_boss:
-			boss_defeated = true
-		message.emit("%s derrotado! +%d sucata." % [enemy["name"], int(loot)])
-		_add_xp(3 if is_boss else 1)
-	else:
-		end_run(false)
-	changed.emit()
-	return result["won"]
 
 
 func open_workshop() -> void:
@@ -177,6 +172,36 @@ func open_workshop() -> void:
 		return
 	paused = true
 	workshop_opened.emit()
+
+
+# ---------- Mundo ----------
+
+func drop_value(enemy: Dictionary) -> float:
+	return float(enemy["hp"]) * 0.2 * float(zone()["rate"])
+
+
+func add_scrap(amount: float) -> void:
+	scrap += amount * harvest
+	changed.emit()
+
+
+# Combate automático. Vitória dá pontos e XP; derrota encerra a run.
+func resolve_fight(enemy: Dictionary) -> bool:
+	var result: Dictionary = Combat.fight(hp, player_atk(), player_def(), enemy)
+	hp = float(result["hp_left"])
+	if result["won"]:
+		kills += 1
+		points = mini(points + 1, RunData.POINTS_TARGET)
+		if lifesteal > 0.0:
+			hp = minf(max_hp(), hp + lifesteal)
+		message.emit("%s derrotado." % enemy["name"])
+		if points == RunData.POINTS_TARGET:
+			message.emit("Portal liberado!")
+		_add_xp(1)
+	else:
+		end_run(false, "morte")
+	changed.emit()
+	return result["won"]
 
 
 # ---------- Níveis e melhorias da run ----------
@@ -224,7 +249,38 @@ func pick_upgrade(id: String) -> void:
 	changed.emit()
 
 
-# ---------- Oficina (fim de cada bioma) ----------
+# ---------- Oficina e loja do portal ----------
+
+func buy_ability(id: String) -> bool:
+	var data := _find_ability(id)
+	if data.is_empty() or owned_abilities.has(id):
+		return false
+	var cost := float(data["cost"])
+	if scrap < cost:
+		message.emit("Sucata insuficiente para %s." % data["name"])
+		return false
+	scrap -= cost
+	owned_abilities.append(id)
+	match id:
+		"magnet":
+			pickup_bonus += MAGNET_BONUS
+		"plating":
+			run_agi += 2
+		"blade":
+			run_force += 2
+		"engine":
+			speed_bonus += ENGINE_BONUS
+	message.emit("%s adquirido!" % data["name"])
+	changed.emit()
+	return true
+
+
+func _find_ability(id: String) -> Dictionary:
+	for ability in RunData.ABILITIES:
+		if ability["id"] == id:
+			return ability
+	return {}
+
 
 func drone_cost() -> int:
 	return int(float(DRONE_COST) * pow(CRAFT_GROWTH, drones))
@@ -274,8 +330,14 @@ func buy_meta(id: String) -> bool:
 # ---------- Loop ----------
 
 func _process(delta: float) -> void:
-	if run_active and not paused and drones > 0:
-		scrap += drones * DRONE_RATE * float(zone()["rate"]) * harvest * delta
+	if run_active and not paused:
+		biome_time_left -= delta
+		if biome_time_left <= 0.0:
+			biome_time_left = 0.0
+			end_run(false, "tempo")
+			return
+		if drones > 0:
+			scrap += drones * DRONE_RATE * float(zone()["rate"]) * harvest * delta
 
 	_emit_timer += delta
 	if _emit_timer >= 0.25:
