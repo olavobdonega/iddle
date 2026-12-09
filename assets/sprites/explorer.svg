@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- mochila -->
+  <rect x="13" y="24" width="12" height="20" rx="3" fill="#6b4a2b"/>
+  <!-- pernas -->
+  <rect x="24" y="44" width="7" height="14" rx="2" fill="#2d2a3e"/>
+  <rect x="33" y="44" width="7" height="14" rx="2" fill="#2d2a3e"/>
+  <!-- braços -->
+  <rect x="18" y="28" width="6" height="16" rx="3" fill="#2f8f83"/>
+  <rect x="40" y="28" width="6" height="16" rx="3" fill="#2f8f83"/>
+  <!-- corpo -->
+  <rect x="22" y="26" width="20" height="22" rx="5" fill="#2f8f83"/>
+  <rect x="22" y="40" width="20" height="3" fill="#3b2a1a"/>
+  <!-- cabeça -->
+  <circle cx="32" cy="18" r="11" fill="#f2c9a0"/>
+  <!-- capacete -->
+  <path d="M20 17 A12 12 0 0 1 44 17 Z" fill="#f2c14e"/>
+  <rect x="18" y="16" width="28" height="4" rx="2" fill="#e0a030"/>
+  <circle cx="32" cy="7" r="3" fill="#fff7c2"/>
+  <!-- olhos -->
+  <circle cx="28" cy="20" r="1.6" fill="#222"/>
+  <circle cx="36" cy="20" r="1.6" fill="#222"/>
+</svg>

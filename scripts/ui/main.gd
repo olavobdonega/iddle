@@ -106,18 +106,11 @@ func _build_ui() -> void:
 	status_panel.add_child(_status)
 	root.add_child(status_panel)
 
-	var mine_btn := Button.new()
-	mine_btn.text = "Escavar"
-	mine_btn.custom_minimum_size = Vector2(0, 140)
-	mine_btn.add_theme_font_size_override("font_size", 44)
-	mine_btn.add_theme_color_override("font_color", Color("#1a1205"))
-	mine_btn.add_theme_color_override("font_hover_color", Color("#1a1205"))
-	mine_btn.add_theme_color_override("font_pressed_color", Color("#1a1205"))
-	mine_btn.add_theme_stylebox_override("normal", _box(Color("#e0a030"), 24))
-	mine_btn.add_theme_stylebox_override("hover", _box(Color("#f0b540"), 24))
-	mine_btn.add_theme_stylebox_override("pressed", _box(Color("#b57f20"), 24))
-	mine_btn.pressed.connect(GameState.mine)
-	root.add_child(mine_btn)
+	root.add_child(_section("Mapa"))
+	var map_panel := PanelContainer.new()
+	map_panel.add_theme_stylebox_override("panel", _panel_style())
+	map_panel.add_child(MapView.new())
+	root.add_child(map_panel)
 
 	root.add_child(_section("Zonas"))
 	for i in Catalog.ZONES.size():
