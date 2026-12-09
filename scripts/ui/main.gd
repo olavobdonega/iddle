@@ -1,38 +1,50 @@
 extends Control
 
-# Tela principal: mundo em tela cheia, barra superior com sucata, botão de menu
-# e painel com abas para Craftar, Evoluir (com pontos) e Zonas.
+# Interface do roguelike: tela base com meta-progressão, HUD da run,
+# modal de melhoria ao subir de nível, oficina do fim do bioma e resumo da run.
 
 const GOLD := Color("#f2c14e")
 const TEXT := Color("#eef0f5")
-const PANEL := Color(0.06, 0.07, 0.10, 0.9)
+const PANEL := Color(0.06, 0.07, 0.10, 0.92)
 const BUTTON := Color("#2b3142")
 const BUTTON_HOVER := Color("#3a4259")
 const BUTTON_DISABLED := Color("#1c2030")
 
+var _base: Control
+var _base_stats: Label
+var _base_last: Label
+var _base_meta: VBoxContainer
+
+var _run_layer: Control
 var _world: WorldView
-var _scrap_label: Label
+var _hud: Label
 var _toast: Label
 var _toast_tween: Tween
-var _menu: Control
-var _tab_title: Label
-var _tab_content: VBoxContainer
-var _tab := "craft"
+
+var _upgrade: Dictionary = {}
+var _workshop: Dictionary = {}
+var _end: Dictionary = {}
 
 
 func _ready() -> void:
 	theme = _make_theme()
+	_build_base()
+	_build_run_layer()
+	_upgrade = _make_overlay()
+	_workshop = _make_overlay()
+	_end = _make_overlay()
 
-	_world = WorldView.new()
-	_world.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_world)
-
-	_build_hud()
-	_build_menu()
-
-	GameState.changed.connect(_refresh_hud)
+	GameState.changed.connect(_refresh)
 	GameState.message.connect(_on_message)
-	_refresh_hud()
+	GameState.run_started.connect(_on_run_started)
+	GameState.run_ended.connect(_on_run_ended)
+	GameState.level_offer.connect(_show_upgrades)
+	GameState.level_offer_closed.connect(_hide_upgrades)
+	GameState.workshop_opened.connect(_show_workshop)
+	GameState.workshop_closed.connect(_hide_workshop)
+
+	_show_base()
+	_refresh()
 
 
 # ---------- Tema ----------
@@ -74,185 +86,257 @@ func _panel_style() -> StyleBoxFlat:
 	return sb
 
 
-# ---------- HUD ----------
+# ---------- Tela base ----------
 
-func _build_hud() -> void:
+func _build_base() -> void:
+	_base = Control.new()
+	_base.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_base)
+
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color("#1a1d26")
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_base.add_child(bg)
+
+	var scroll := ScrollContainer.new()
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
+	_base.add_child(scroll)
+
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 18)
+	scroll.add_child(col)
+
+	_add_label(col, "ORIN KAPPA", 52, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	_base_stats = _add_label(col, "", 28, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	_base_last = _add_label(col, "", 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	_base_last.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	var start := Button.new()
+	start.text = "Iniciar run"
+	start.custom_minimum_size = Vector2(0, 140)
+	start.add_theme_font_size_override("font_size", 44)
+	start.add_theme_color_override("font_color", Color("#1a1205"))
+	start.add_theme_color_override("font_hover_color", Color("#1a1205"))
+	start.add_theme_stylebox_override("normal", _box(Color("#e0a030"), 24))
+	start.add_theme_stylebox_override("hover", _box(Color("#f0b540"), 24))
+	start.pressed.connect(GameState.start_run)
+	col.add_child(start)
+
+	_add_label(col, "Melhorias permanentes", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_base_meta = VBoxContainer.new()
+	_base_meta.add_theme_constant_override("separation", 12)
+	col.add_child(_base_meta)
+
+
+func _show_base() -> void:
+	_base.visible = true
+	_run_layer.visible = false
+	_hide_upgrades()
+	_hide_workshop()
+	_end.overlay.visible = false
+	_rebuild_meta()
+
+
+func _rebuild_meta() -> void:
+	_clear(_base_meta)
+	for upgrade in RunData.META_UPGRADES:
+		var id: String = upgrade["id"]
+		var owned := int(GameState.meta[id])
+		var b := _add_button(_base_meta, "%s (%d/%d): %s\n%d fragmento(s)" % [
+			upgrade["name"], owned, RunData.META_MAX, upgrade["desc"], GameState.meta_cost(id),
+		])
+		b.disabled = owned >= RunData.META_MAX or GameState.fragments < GameState.meta_cost(id)
+		b.pressed.connect(_on_buy_meta.bind(id))
+
+
+func _on_buy_meta(id: String) -> void:
+	GameState.buy_meta(id)
+	_rebuild_meta()
+
+
+# ---------- Run ----------
+
+func _build_run_layer() -> void:
+	_run_layer = Control.new()
+	_run_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_run_layer.visible = false
+	add_child(_run_layer)
+
+	_world = WorldView.new()
+	_world.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_run_layer.add_child(_world)
+
 	var top := PanelContainer.new()
 	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_theme_stylebox_override("panel", _panel_style())
-	add_child(top)
+	_run_layer.add_child(top)
 
-	_scrap_label = Label.new()
-	_scrap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_scrap_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(_scrap_label)
+	_hud = Label.new()
+	_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(_hud)
 
 	_toast = Label.new()
 	_toast.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_toast.offset_top = 170.0
-	_toast.offset_bottom = 220.0
+	_toast.offset_top = 210.0
+	_toast.offset_bottom = 260.0
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast.modulate.a = 0.0
-	add_child(_toast)
+	_run_layer.add_child(_toast)
 
-	var menu_btn := Button.new()
-	menu_btn.text = "Menu"
-	menu_btn.custom_minimum_size = Vector2(200, 90)
-	menu_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	menu_btn.offset_left = -220.0
-	menu_btn.offset_top = -110.0
-	menu_btn.offset_right = -20.0
-	menu_btn.offset_bottom = -20.0
-	menu_btn.pressed.connect(_open_menu)
-	add_child(menu_btn)
+	var quit := Button.new()
+	quit.text = "Desistir"
+	quit.custom_minimum_size = Vector2(200, 90)
+	quit.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	quit.offset_left = 20.0
+	quit.offset_top = -110.0
+	quit.offset_right = 220.0
+	quit.offset_bottom = -20.0
+	quit.pressed.connect(GameState.end_run.bind(false))
+	_run_layer.add_child(quit)
 
 
-# ---------- Menu ----------
+func _on_run_started() -> void:
+	_base.visible = false
+	_run_layer.visible = true
+	_end.overlay.visible = false
+	_hide_upgrades()
+	_hide_workshop()
 
-func _build_menu() -> void:
-	_menu = Control.new()
-	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_menu.visible = false
-	add_child(_menu)
+
+# ---------- Modais ----------
+
+func _make_overlay() -> Dictionary:
+	var overlay := Control.new()
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.visible = false
+	add_child(overlay)
 
 	var dim := ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.color = Color(0, 0, 0, 0.7)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	_menu.add_child(dim)
+	overlay.add_child(dim)
 
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	panel.offset_left = 24.0
-	panel.offset_top = 80.0
+	panel.offset_top = 140.0
 	panel.offset_right = -24.0
-	panel.offset_bottom = -24.0
+	panel.offset_bottom = -140.0
 	panel.add_theme_stylebox_override("panel", _panel_style())
-	_menu.add_child(panel)
+	overlay.add_child(panel)
 
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 14)
 	panel.add_child(col)
-
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 10)
-	col.add_child(tabs)
-	for pair in [["craft", "Craftar"], ["evolve", "Evoluir"], ["zones", "Zonas"]]:
-		var b := Button.new()
-		b.text = pair[1]
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.pressed.connect(_show_tab.bind(pair[0]))
-		tabs.add_child(b)
-
-	_tab_title = Label.new()
-	_tab_title.add_theme_font_size_override("font_size", 34)
-	_tab_title.add_theme_color_override("font_color", GOLD)
-	col.add_child(_tab_title)
-
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col.add_child(scroll)
-
-	_tab_content = VBoxContainer.new()
-	_tab_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_content.add_theme_constant_override("separation", 12)
-	scroll.add_child(_tab_content)
-
-	var close := Button.new()
-	close.text = "Fechar"
-	close.pressed.connect(_close_menu)
-	col.add_child(close)
+	return {"overlay": overlay, "col": col}
 
 
-func _open_menu() -> void:
-	_menu.visible = true
-	_show_tab("craft")
+func _show_upgrades(options: Array) -> void:
+	var col: VBoxContainer = _upgrade["col"]
+	_clear(col)
+	_add_label(col, "Nível %d: escolha uma melhoria" % GameState.level, 34, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	for opt in options:
+		var b := _add_button(col, "%s\n%s" % [opt["name"], opt["desc"]])
+		b.custom_minimum_size = Vector2(0, 130)
+		b.pressed.connect(_on_pick_upgrade.bind(opt["id"]))
+	_upgrade["overlay"].visible = true
 
 
-func _close_menu() -> void:
-	_menu.visible = false
+func _on_pick_upgrade(id: String) -> void:
+	GameState.pick_upgrade(id)
 
 
-func _show_tab(tab: String) -> void:
-	_tab = tab
-	for child in _tab_content.get_children():
-		_tab_content.remove_child(child)
-		child.queue_free()
-
-	match tab:
-		"craft":
-			_tab_title.text = "Craftar (sucata)"
-			_fill_craft()
-		"evolve":
-			_tab_title.text = "Evoluir (pontos: %d)" % GameState.points
-			_fill_evolve()
-		"zones":
-			_tab_title.text = "Zonas"
-			_fill_zones()
+func _hide_upgrades() -> void:
+	_upgrade["overlay"].visible = false
 
 
-func _fill_craft() -> void:
-	for recipe in Recipes.RECIPES:
-		var cost := GameState.craft_cost(recipe)
-		var owned := int(GameState.crafted.get(recipe["id"], 0))
-		var b := _item_button("%s  —  %d sucata  (x%d)" % [recipe["name"], cost, owned])
-		b.disabled = float(GameState.resources["scrap"]) < cost
-		b.pressed.connect(_on_craft.bind(recipe["id"]))
+func _show_workshop() -> void:
+	var col: VBoxContainer = _workshop["col"]
+	_clear(col)
+	_add_label(col, "Oficina do bioma", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Sucata: %d    Vida: %d/%d" % [int(GameState.scrap), int(GameState.hp), int(GameState.max_hp())],
+		28, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+
+	var repair := _add_button(col, "Reparar +%d de vida  —  %d sucata" % [int(GameState.REPAIR_HP), GameState.REPAIR_COST])
+	repair.disabled = GameState.scrap < GameState.REPAIR_COST
+	repair.pressed.connect(_on_repair)
+
+	var drone := _add_button(col, "Drone de coleta  —  %d sucata  (ativos: %d)" % [GameState.drone_cost(), GameState.drones])
+	drone.disabled = GameState.scrap < GameState.drone_cost()
+	drone.pressed.connect(_on_buy_drone)
+
+	var last_floor := GameState.floor_index >= RunData.FLOOR_COUNT - 1
+	var go := _add_button(col, "Concluir a run" if last_floor else "Descer para o próximo bioma")
+	go.pressed.connect(GameState.descend)
+
+	_workshop["overlay"].visible = true
 
 
-func _fill_evolve() -> void:
-	for attr in GameState.ATTR_KEYS:
-		var cost := GameState.evolve_cost(attr)
-		var b := _item_button("%s nível %d  —  %d ponto(s)" % [Recipes.ATTR_NAMES[attr], GameState.attributes[attr], cost])
-		b.disabled = GameState.points < cost
-		b.pressed.connect(_on_evolve.bind(attr))
+func _on_repair() -> void:
+	GameState.repair()
+	_show_workshop()
 
 
-func _fill_zones() -> void:
-	for i in Catalog.ZONES.size():
-		var zd: Dictionary = Catalog.ZONES[i]
-		var marker := "  (atual)" if i == GameState.current_zone else ""
-		var b := _item_button("%s  —  CP %d%s" % [zd["name"], int(zd["required_cp"]), marker])
-		b.disabled = i == GameState.current_zone or not GameState.can_enter(i)
-		b.pressed.connect(_on_zone.bind(i))
+func _on_buy_drone() -> void:
+	GameState.buy_drone()
+	_show_workshop()
 
 
-func _item_button(text: String) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = Vector2(0, 80)
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_content.add_child(b)
-	return b
+func _hide_workshop() -> void:
+	_workshop["overlay"].visible = false
 
 
-func _on_craft(recipe_id: String) -> void:
-	GameState.craft(recipe_id)
-	_show_tab("craft")
-
-
-func _on_evolve(attr: String) -> void:
-	GameState.evolve(attr)
-	_show_tab("evolve")
-
-
-func _on_zone(index: int) -> void:
-	if GameState.enter_zone(index):
-		_close_menu()
+func _on_run_ended(summary: Dictionary) -> void:
+	var col: VBoxContainer = _end["col"]
+	_clear(col)
+	var title := "Vitória!" if summary["victory"] else "Você caiu"
+	_add_label(col, title, 44, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	_add_label(col, "Biomas concluídos: %d\nCriaturas derrotadas: %d\nNível alcançado: %d\n\nFragmentos ganhos: %d" % [
+		summary["floors"], summary["kills"], summary["level"], summary["earned"],
+	], 30, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	var back := _add_button(col, "Voltar à base")
+	back.pressed.connect(_show_base)
+	_end["overlay"].visible = true
 
 
 # ---------- Atualização ----------
 
-func _refresh_hud() -> void:
-	_scrap_label.text = "Sucata: %d    Pontos: %d    Poder: %d\n%s" % [
-		int(GameState.resources["scrap"]),
-		GameState.points,
-		GameState.combat_power(),
+func _refresh() -> void:
+	_hud.text = "Bioma %d/%d: %s\nVida %d/%d   Sucata %d   Nível %d\nForça %d   Agilidade %d   Drones %d" % [
+		GameState.floor_index + 1,
+		RunData.FLOOR_COUNT,
 		GameState.zone()["name"],
+		int(GameState.hp),
+		int(GameState.max_hp()),
+		int(GameState.scrap),
+		GameState.level,
+		GameState.run_force,
+		GameState.run_agi,
+		GameState.drones,
 	]
+
+	_base_stats.text = "Fragmentos: %d    Melhor bioma: %d    Runs: %d" % [
+		GameState.fragments,
+		GameState.best_floor,
+		GameState.runs_played,
+	]
+
+	if GameState.last_summary.is_empty():
+		_base_last.text = "Nenhuma run concluída ainda."
+	else:
+		var s := GameState.last_summary
+		_base_last.text = "Última run: %s. Biomas %d, criaturas %d, +%d fragmentos." % [
+			"vitória" if s["victory"] else "derrota",
+			int(s["floors"]),
+			int(s["kills"]),
+			int(s["earned"]),
+		]
 
 
 func _on_message(text: String) -> void:
@@ -263,3 +347,31 @@ func _on_message(text: String) -> void:
 	_toast_tween = create_tween()
 	_toast_tween.tween_interval(1.8)
 	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.6)
+
+
+# ---------- Helpers de UI ----------
+
+func _clear(container: Control) -> void:
+	for child in container.get_children():
+		container.remove_child(child)
+		child.queue_free()
+
+
+func _add_label(parent: Control, text: String, font_size: int, color: Color, align: HorizontalAlignment) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.horizontal_alignment = align
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	parent.add_child(label)
+	return label
+
+
+func _add_button(parent: Control, text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0, 80)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(b)
+	return b

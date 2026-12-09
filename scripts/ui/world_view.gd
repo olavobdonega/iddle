@@ -1,23 +1,27 @@
 class_name WorldView
 extends Control
 
-# Mundo do bioma em tela cheia. A câmera segue o explorador.
-# Toque para andar; toque em sucata para coletar; criaturas patrulham, perseguem e atacam ao encostar.
+# Andar do roguelike em tela cheia. A câmera segue o explorador.
+# Toque para andar; toque em sucata para coletar; criaturas perseguem e atacam ao encostar.
+# O chefe guarda o portal: derrotado, o portal abre a oficina do fim do bioma.
 
 const WORLD_SIZE := Vector2(2400.0, 2400.0)
-const SPAWN_POINT := Vector2(1200.0, 1200.0)
+const SPAWN_POINT := Vector2(300.0, 300.0)
+const PORTAL_POS := Vector2(2100.0, 2100.0)
+const BOSS_OFFSET := Vector2(-140.0, -140.0)
 const PLAYER_SIZE := 64.0
 const PLAYER_SPEED := 240.0
 const WANDER_SPEED := 70.0
 const CHASE_SPEED := 130.0
 const CHASE_RANGE := 220.0
+const BOSS_SPEED := 110.0
+const BOSS_CHASE_RANGE := 320.0
 const CONTACT_RANGE := 40.0
 const SCRAP_RANGE := 34.0
+const PORTAL_RANGE := 50.0
 const SCRAP_COUNT := 14
-const CREATURE_COUNT := 8
+const CREATURE_COUNT := 9
 const SCRAP_RESPAWN := 10.0
-const CREATURE_RESPAWN := 20.0
-const PLAYER_RESPAWN := 3.0
 const EDGE_MARGIN := 80.0
 
 var _player_tex: Texture2D
@@ -27,7 +31,6 @@ var _target := SPAWN_POINT
 var _moving := false
 var _facing := 1.0
 var _pending := -1
-var _stunned := 0.0
 var _camera := Vector2.ZERO
 var _base_color := Color.BLACK
 var _decor: Array[Dictionary] = []
@@ -42,17 +45,21 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_player_tex = load("res://assets/sprites/explorer.svg")
 	_scrap_tex = load("res://assets/sprites/scrap.svg")
-	GameState.zone_changed.connect(_on_zone_changed)
-	_build_zone(GameState.current_zone)
+	GameState.floor_changed.connect(_build_floor)
+	_build_floor(0)
 	_ready_to_play = true
 
 
-# ---------- Construção do bioma ----------
+func _can_play() -> bool:
+	return _ready_to_play and GameState.run_active and not GameState.paused
 
-func _build_zone(index: int) -> void:
-	_base_color = Color(Recipes.ZONE_COLORS[index])
 
-	# Decoração estável por zona (mesma semente sempre gera o mesmo terreno).
+# ---------- Construção do andar ----------
+
+func _build_floor(index: int) -> void:
+	_base_color = Color(Palette.ZONE_COLORS[index])
+
+	# Decoração estável por andar (mesma semente gera o mesmo terreno).
 	_rng.seed = 1000 + index * 7919
 	_decor.clear()
 	for i in 160:
@@ -68,30 +75,30 @@ func _build_zone(index: int) -> void:
 
 	_creatures.clear()
 	var defs: Array = GameState.zone()["creatures"]
-	var color := Color(Recipes.CREATURE_COLORS[index])
+	var color := Color(Palette.CREATURE_COLORS[index])
 	for i in CREATURE_COUNT:
-		var home := _random_point()
-		_creatures.append({
-			"data": defs.pick_random(),
-			"home": home,
-			"pos": home,
-			"target": home,
-			"timer": 0.0,
-			"alive": true,
-			"respawn": 0.0,
-			"color": color,
-		})
+		_creatures.append(_make_creature(defs.pick_random(), _random_point(), color, false))
+	var boss_home := PORTAL_POS + BOSS_OFFSET
+	_creatures.append(_make_creature(RunData.BOSSES[index], boss_home, Color(Palette.BOSS_COLOR), true))
 
 	_rng.randomize()
 	_player_pos = SPAWN_POINT
 	_target = SPAWN_POINT
 	_moving = false
 	_pending = -1
-	_stunned = 0.0
 
 
-func _on_zone_changed(index: int) -> void:
-	_build_zone(index)
+func _make_creature(data: Dictionary, home: Vector2, color: Color, is_boss: bool) -> Dictionary:
+	return {
+		"data": data,
+		"home": home,
+		"pos": home,
+		"target": home,
+		"timer": 0.0,
+		"alive": true,
+		"boss": is_boss,
+		"color": color,
+	}
 
 
 func _random_point() -> Vector2:
@@ -121,7 +128,7 @@ func _scrap_at(point: Vector2) -> int:
 # ---------- Entrada ----------
 
 func _gui_input(event: InputEvent) -> void:
-	if not _ready_to_play or _stunned > 0.0:
+	if not _can_play():
 		return
 
 	var is_press := false
@@ -153,16 +160,14 @@ func _gui_input(event: InputEvent) -> void:
 # ---------- Atualização ----------
 
 func _process(delta: float) -> void:
-	if not _ready_to_play:
+	if not _can_play():
 		return
 
-	if _stunned > 0.0:
-		_stunned -= delta
-	elif _moving:
+	if _moving:
 		_move_player(delta)
-
 	_update_scraps(delta)
 	_update_creatures(delta)
+	_check_portal()
 	_update_camera()
 	queue_redraw()
 
@@ -204,23 +209,21 @@ func _update_scraps(delta: float) -> void:
 func _update_creatures(delta: float) -> void:
 	for c in _creatures:
 		if not c["alive"]:
-			c["respawn"] = float(c["respawn"]) - delta
-			if c["respawn"] <= 0.0:
-				c["alive"] = true
-				c["pos"] = c["home"]
 			continue
 
 		var pos: Vector2 = c["pos"]
 		var dist := pos.distance_to(_player_pos)
-		if dist <= CONTACT_RANGE and _stunned <= 0.0:
+		if dist <= CONTACT_RANGE:
 			_fight(c)
 			continue
 
+		var is_boss: bool = c["boss"]
+		var chase_range := BOSS_CHASE_RANGE if is_boss else CHASE_RANGE
+		var speed := BOSS_SPEED if is_boss else WANDER_SPEED
 		var move_target: Vector2
-		var speed := WANDER_SPEED
-		if dist <= CHASE_RANGE:
+		if dist <= chase_range:
 			move_target = _player_pos
-			speed = CHASE_SPEED
+			speed = BOSS_SPEED if is_boss else CHASE_SPEED
 		else:
 			c["timer"] = float(c["timer"]) - delta
 			if c["timer"] <= 0.0:
@@ -235,18 +238,15 @@ func _update_creatures(delta: float) -> void:
 
 
 func _fight(c: Dictionary) -> void:
-	var won := GameState.resolve_fight(c["data"])
+	var won := GameState.resolve_fight(c["data"], c["boss"])
 	if won:
 		c["alive"] = false
-		c["respawn"] = CREATURE_RESPAWN
-	else:
-		# Derrota: o explorador volta à base e fica um tempo parado.
-		_player_pos = SPAWN_POINT
-		_target = SPAWN_POINT
+
+
+func _check_portal() -> void:
+	if GameState.boss_defeated and _player_pos.distance_to(PORTAL_POS) <= PORTAL_RANGE:
 		_moving = false
-		_pending = -1
-		_stunned = PLAYER_RESPAWN
-		c["pos"] = c["home"]
+		GameState.open_workshop()
 
 
 func _update_camera() -> void:
@@ -266,6 +266,8 @@ func _draw() -> void:
 		var shade := _base_color.lightened(0.12) if d["light"] else _base_color.darkened(0.2)
 		draw_circle(d["pos"], d["radius"], shade)
 
+	_draw_portal()
+
 	if _scrap_tex:
 		for s in _scraps:
 			if s["active"]:
@@ -275,21 +277,28 @@ func _draw() -> void:
 	for c in _creatures:
 		if c["alive"]:
 			var cp: Vector2 = c["pos"]
-			draw_circle(cp + Vector2(0, 8), 16.0, Color(0, 0, 0, 0.3))
-			draw_circle(cp, 18.0, c["color"])
-			draw_circle(cp + Vector2(-6, -4), 3.0, Color.BLACK)
-			draw_circle(cp + Vector2(6, -4), 3.0, Color.BLACK)
+			var r := 26.0 if c["boss"] else 18.0
+			draw_circle(cp + Vector2(0, 8), r * 0.9, Color(0, 0, 0, 0.3))
+			draw_circle(cp, r, c["color"])
+			draw_circle(cp + Vector2(-r / 3.0, -r / 4.0), r / 6.0, Color.BLACK)
+			draw_circle(cp + Vector2(r / 3.0, -r / 4.0), r / 6.0, Color.BLACK)
 
 	if _moving:
 		draw_circle(_target, 6.0, Color(1, 1, 1, 0.5))
 
 	if _player_tex:
-		var alpha := 0.4 if _stunned > 0.0 else 1.0
 		draw_circle(_player_pos + Vector2(0, 26), 18.0, Color(0, 0, 0, 0.3))
 		var x := _player_pos.x - PLAYER_SIZE / 2.0
 		var y := _player_pos.y - PLAYER_SIZE + 8.0
 		# Largura negativa espelha o sprite quando o explorador anda para a esquerda.
 		var rect := Rect2(x + PLAYER_SIZE if _facing < 0.0 else x, y, PLAYER_SIZE * _facing, PLAYER_SIZE)
-		draw_texture_rect(_player_tex, rect, false, Color(1, 1, 1, alpha))
+		draw_texture_rect(_player_tex, rect, false)
 
 	draw_set_transform(Vector2.ZERO)
+
+
+func _draw_portal() -> void:
+	var ring := Color("#f2c14e") if GameState.boss_defeated else Color(0.3, 0.3, 0.35)
+	draw_circle(PORTAL_POS, 46.0, Color(0, 0, 0, 0.35))
+	draw_circle(PORTAL_POS, 40.0, ring)
+	draw_circle(PORTAL_POS, 22.0, _base_color.darkened(0.4))

@@ -1,27 +1,56 @@
 extends Node
 
-# Estado central: sucata, pontos, atributos, itens criados, drones, zonas, combate e salvamento.
+# Estado do roguelike. A meta-progressão (fragmentos e melhorias permanentes) é salva;
+# a run atual é volátil e recomeça do zero a cada partida.
 
 signal changed
 signal message(text: String)
-signal zone_changed(index: int)
+signal floor_changed(index: int)
+signal run_started
+signal run_ended(summary: Dictionary)
+signal level_offer(options: Array)
+signal level_offer_closed
+signal workshop_opened
+signal workshop_closed
 
 const SAVE_PATH := "user://save.json"
-const OFFLINE_CAP_SECONDS := 8.0 * 3600.0   # progresso offline com teto de 8 horas
-const DRONE_RATE := 0.5                      # sucata por segundo de cada drone (antes da taxa da zona)
 const SAVE_INTERVAL := 30.0
-const CRAFT_GROWTH := 1.5                    # cada item do mesmo tipo custa mais
-const DEATH_LOSS := 0.1                      # fração da sucata perdida ao ser derrotado
-const ATTR_KEYS := ["force", "vitality", "agility"]
+const DRONE_RATE := 0.5
+const DRONE_COST := 15
+const CRAFT_GROWTH := 1.5
+const REPAIR_COST := 25
+const REPAIR_HP := 30.0
+const HP_PER_VIT := 10.0
+const XP_FIRST := 3
+const META_BASE_COST := 2
+const SCRAP_START_BONUS := 30.0
 
-var resources: Dictionary = {"scrap": 0.0}
-var attributes: Dictionary = {"force": 1, "vitality": 1, "agility": 1}   # níveis evoluídos com pontos
-var gear: Dictionary = {"force": 0, "vitality": 0, "agility": 0}        # bônus dos itens criados
-var crafted: Dictionary = {}                                            # id da receita -> quantidade
-var points: int = 0
-var drones: int = 0
-var current_zone: int = 0
-var last_exit_unix: float = 0.0
+# Meta-progressão (salva)
+var fragments := 0
+var best_floor := 0
+var runs_played := 0
+var meta: Dictionary = {"force": 0, "vitality": 0, "agility": 0, "scrap": 0}
+var last_summary: Dictionary = {}
+
+# Run atual (não é salva)
+var run_active := false
+var paused := false
+var floor_index := 0
+var floors_cleared := 0
+var kills := 0
+var level := 1
+var xp := 0
+var xp_need := XP_FIRST
+var pending_levels := 0
+var boss_defeated := false
+var scrap := 0.0
+var run_force := 2
+var run_vit := 3
+var run_agi := 1
+var hp := 30.0
+var harvest := 1.0
+var drones := 0
+var lifesteal := 0.0
 
 var _save_timer := 0.0
 var _emit_timer := 0.0
@@ -29,141 +58,224 @@ var _emit_timer := 0.0
 
 func _ready() -> void:
 	load_game()
-	_apply_offline_progress()
 	save_game()
 
 
-# ---------- Atributos e poder ----------
+# ---------- Atributos da run ----------
 
-func total_attr(attr: String) -> int:
-	return int(attributes[attr]) + int(gear[attr])
-
-
-func player_hp() -> float:
-	return total_attr("vitality") * 10.0
+func max_hp() -> float:
+	return run_vit * HP_PER_VIT
 
 
 func player_atk() -> float:
-	return total_attr("force") * 2.0
+	return run_force * 3.0
 
 
 func player_def() -> float:
-	return total_attr("agility") * 1.0
+	return run_agi * 1.0
 
-
-func combat_power() -> int:
-	return int(player_hp() / 2.0 + player_atk() * 2.0 + player_def() * 3.0)
-
-
-# ---------- Evolução (gasta pontos) ----------
-
-func evolve_cost(attr: String) -> int:
-	return int(attributes[attr])
-
-
-func evolve(attr: String) -> bool:
-	var cost := evolve_cost(attr)
-	if points < cost:
-		message.emit("Pontos insuficientes para evoluir.")
-		return false
-	points -= cost
-	attributes[attr] = int(attributes[attr]) + 1
-	message.emit("%s subiu para %d." % [Recipes.ATTR_NAMES[attr], attributes[attr]])
-	changed.emit()
-	return true
-
-
-# ---------- Criação (gasta sucata) ----------
-
-func craft_cost(recipe: Dictionary) -> int:
-	return int(float(recipe["cost"]) * pow(CRAFT_GROWTH, int(crafted.get(recipe["id"], 0))))
-
-
-func craft(recipe_id: String) -> bool:
-	var recipe := _find_recipe(recipe_id)
-	if recipe.is_empty():
-		return false
-	if not spend(craft_cost(recipe)):
-		message.emit("Sucata insuficiente para criar %s." % recipe["name"])
-		return false
-
-	crafted[recipe_id] = int(crafted.get(recipe_id, 0)) + 1
-	var attr := str(recipe["attr"])
-	if attr != "":
-		gear[attr] = int(gear[attr]) + int(recipe["bonus"])
-	if recipe_id == "drone":
-		drones += 1
-	message.emit("%s criado!" % recipe["name"])
-	changed.emit()
-	return true
-
-
-func _find_recipe(recipe_id: String) -> Dictionary:
-	for recipe in Recipes.RECIPES:
-		if recipe["id"] == recipe_id:
-			return recipe
-	return {}
-
-
-func spend(amount: float) -> bool:
-	if float(resources["scrap"]) < amount:
-		return false
-	resources["scrap"] = float(resources["scrap"]) - amount
-	return true
-
-
-# ---------- Zonas ----------
 
 func zone() -> Dictionary:
-	return Catalog.ZONES[current_zone]
+	return Catalog.ZONES[floor_index]
 
 
-func can_enter(index: int) -> bool:
-	if index < 0 or index >= Catalog.ZONES.size():
+# ---------- Ciclo da run ----------
+
+func start_run() -> void:
+	run_active = true
+	paused = false
+	floor_index = 0
+	floors_cleared = 0
+	kills = 0
+	level = 1
+	xp = 0
+	xp_need = XP_FIRST
+	pending_levels = 0
+	boss_defeated = false
+	harvest = 1.0
+	drones = 0
+	lifesteal = 0.0
+	run_force = 2 + int(meta["force"])
+	run_vit = 3 + int(meta["vitality"])
+	run_agi = 1 + int(meta["agility"])
+	hp = max_hp()
+	scrap = float(meta["scrap"]) * SCRAP_START_BONUS
+	runs_played += 1
+	run_started.emit()
+	floor_changed.emit(floor_index)
+	message.emit("Nova run! Atravesse os %d biomas." % RunData.FLOOR_COUNT)
+	changed.emit()
+
+
+func end_run(victory: bool) -> void:
+	if not run_active:
+		return
+	run_active = false
+	paused = true
+	var earned := floors_cleared * 2 + kills / 3
+	if victory:
+		earned += 5
+	fragments += earned
+	best_floor = maxi(best_floor, floors_cleared)
+	last_summary = {
+		"victory": victory,
+		"floors": floors_cleared,
+		"kills": kills,
+		"level": level,
+		"earned": earned,
+	}
+	save_game()
+	run_ended.emit(last_summary)
+	changed.emit()
+
+
+func descend() -> void:
+	if not run_active or not paused:
+		return
+	floors_cleared += 1
+	workshop_closed.emit()
+	if floor_index >= RunData.FLOOR_COUNT - 1:
+		end_run(true)
+		return
+	floor_index += 1
+	boss_defeated = false
+	paused = false
+	floor_changed.emit(floor_index)
+	message.emit("Você desce para %s." % zone()["name"])
+	changed.emit()
+
+
+# ---------- Mundo ----------
+
+func collect_scrap() -> void:
+	scrap += (2.0 + run_force * 0.5) * harvest * float(zone()["rate"])
+	changed.emit()
+
+
+# Combate automático. Vitória dá XP e sucata; derrota encerra a run.
+func resolve_fight(enemy: Dictionary, is_boss: bool) -> bool:
+	var result: Dictionary = Combat.fight(hp, player_atk(), player_def(), enemy)
+	hp = float(result["hp_left"])
+	if result["won"]:
+		kills += 1
+		var loot := float(enemy["hp"]) * 0.2 * float(zone()["rate"]) * harvest
+		scrap += loot
+		if lifesteal > 0.0:
+			hp = minf(max_hp(), hp + lifesteal)
+		if is_boss:
+			boss_defeated = true
+		message.emit("%s derrotado! +%d sucata." % [enemy["name"], int(loot)])
+		_add_xp(3 if is_boss else 1)
+	else:
+		end_run(false)
+	changed.emit()
+	return result["won"]
+
+
+func open_workshop() -> void:
+	if paused or not run_active:
+		return
+	paused = true
+	workshop_opened.emit()
+
+
+# ---------- Níveis e melhorias da run ----------
+
+func _add_xp(amount: int) -> void:
+	xp += amount
+	while xp >= xp_need:
+		xp -= xp_need
+		xp_need += 2
+		level += 1
+		pending_levels += 1
+		message.emit("Nível %d! Escolha uma melhoria." % level)
+	if pending_levels > 0 and not paused:
+		_offer_upgrades()
+
+
+func _offer_upgrades() -> void:
+	paused = true
+	var pool: Array = RunData.LEVEL_UPGRADES.duplicate()
+	pool.shuffle()
+	level_offer.emit(pool.slice(0, 3))
+
+
+func pick_upgrade(id: String) -> void:
+	match id:
+		"force":
+			run_force += 1
+		"vitality":
+			run_vit += 1
+			hp = minf(max_hp(), hp + HP_PER_VIT)
+		"agility":
+			run_agi += 1
+		"harvest":
+			harvest += 0.25
+		"drone":
+			drones += 1
+		"lifesteal":
+			lifesteal += 5.0
+	pending_levels -= 1
+	if pending_levels > 0:
+		_offer_upgrades()
+	else:
+		paused = false
+		level_offer_closed.emit()
+	changed.emit()
+
+
+# ---------- Oficina (fim de cada bioma) ----------
+
+func drone_cost() -> int:
+	return int(float(DRONE_COST) * pow(CRAFT_GROWTH, drones))
+
+
+func buy_drone() -> bool:
+	if scrap < drone_cost():
+		message.emit("Sucata insuficiente para o drone.")
 		return false
-	return combat_power() >= int(Catalog.ZONES[index]["required_cp"])
-
-
-func enter_zone(index: int) -> bool:
-	if not can_enter(index):
-		message.emit("Poder insuficiente. Evolua seu personagem antes de entrar.")
-		return false
-	current_zone = index
-	message.emit("Você entrou em %s." % zone()["name"])
-	zone_changed.emit(index)
+	scrap -= drone_cost()
+	drones += 1
+	message.emit("Drone de coleta ativo.")
 	changed.emit()
 	return true
 
 
-# ---------- Ações no mundo ----------
-
-func collect_scrap() -> void:
-	var amount := total_attr("force") * float(zone()["rate"])
-	resources["scrap"] = float(resources["scrap"]) + amount
+func repair() -> bool:
+	if scrap < REPAIR_COST:
+		message.emit("Sucata insuficiente para reparar.")
+		return false
+	scrap -= REPAIR_COST
+	hp = minf(max_hp(), hp + REPAIR_HP)
 	changed.emit()
+	return true
 
 
-# Resolve um combate automático. Vitória dá ponto e sucata; derrota custa parte da sucata.
-func resolve_fight(enemy: Dictionary) -> bool:
-	var won := Combat.fight(player_hp(), player_atk(), player_def(), enemy)
-	if won:
-		points += 1
-		var loot := float(enemy["hp"]) * 0.2 * float(zone()["rate"])
-		resources["scrap"] = float(resources["scrap"]) + loot
-		message.emit("Você derrotou %s: +1 ponto e +%d sucata." % [enemy["name"], int(loot)])
-	else:
-		var lost := float(resources["scrap"]) * DEATH_LOSS
-		resources["scrap"] = float(resources["scrap"]) - lost
-		message.emit("%s te derrotou. Você perdeu %d sucata." % [enemy["name"], int(lost)])
+# ---------- Meta-progressão ----------
+
+func meta_cost(id: String) -> int:
+	return META_BASE_COST + int(meta[id])
+
+
+func buy_meta(id: String) -> bool:
+	if int(meta[id]) >= RunData.META_MAX:
+		return false
+	var cost := meta_cost(id)
+	if fragments < cost:
+		message.emit("Fragmentos insuficientes (precisa de %d)." % cost)
+		return false
+	fragments -= cost
+	meta[id] = int(meta[id]) + 1
+	save_game()
 	changed.emit()
-	return won
+	return true
 
 
 # ---------- Loop ----------
 
 func _process(delta: float) -> void:
-	if drones > 0:
-		resources["scrap"] = float(resources["scrap"]) + drones * DRONE_RATE * float(zone()["rate"]) * delta
+	if run_active and not paused and drones > 0:
+		scrap += drones * DRONE_RATE * float(zone()["rate"]) * harvest * delta
 
 	_emit_timer += delta
 	if _emit_timer >= 0.25:
@@ -176,18 +288,15 @@ func _process(delta: float) -> void:
 		save_game()
 
 
-# ---------- Salvamento ----------
+# ---------- Salvamento (só meta-progressão) ----------
 
 func save_game() -> void:
 	var data := {
-		"resources": resources,
-		"attributes": attributes,
-		"gear": gear,
-		"crafted": crafted,
-		"points": points,
-		"drones": drones,
-		"current_zone": current_zone,
-		"last_exit_unix": Time.get_unix_time_from_system(),
+		"fragments": fragments,
+		"best_floor": best_floor,
+		"runs_played": runs_played,
+		"meta": meta,
+		"last_summary": last_summary,
 	}
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file:
@@ -201,33 +310,16 @@ func load_game() -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 
-	var saved_res: Dictionary = parsed.get("resources", {})
-	resources["scrap"] = float(saved_res.get("scrap", 0.0))
+	fragments = int(parsed.get("fragments", 0))
+	best_floor = int(parsed.get("best_floor", 0))
+	runs_played = int(parsed.get("runs_played", 0))
 
-	var saved_attr: Dictionary = parsed.get("attributes", {})
-	for key in saved_attr:
-		attributes[key] = int(saved_attr[key])
+	var saved_meta: Dictionary = parsed.get("meta", {})
+	for key in saved_meta:
+		meta[key] = int(saved_meta[key])
 
-	var saved_gear: Dictionary = parsed.get("gear", {})
-	for key in saved_gear:
-		gear[key] = int(saved_gear[key])
-
-	var saved_crafted: Dictionary = parsed.get("crafted", {})
-	crafted = saved_crafted
-
-	points = int(parsed.get("points", 0))
-	drones = int(parsed.get("drones", 0))
-	current_zone = clampi(int(parsed.get("current_zone", 0)), 0, Catalog.ZONES.size() - 1)
-	last_exit_unix = float(parsed.get("last_exit_unix", 0.0))
-
-
-func _apply_offline_progress() -> void:
-	if last_exit_unix <= 0.0 or drones <= 0:
-		return
-	var elapsed := clampf(Time.get_unix_time_from_system() - last_exit_unix, 0.0, OFFLINE_CAP_SECONDS)
-	var gained := drones * DRONE_RATE * float(zone()["rate"]) * elapsed
-	resources["scrap"] = float(resources["scrap"]) + gained
-	message.emit("Enquanto você esteve fora, os drones coletaram %d sucata." % int(gained))
+	var saved_last: Dictionary = parsed.get("last_summary", {})
+	last_summary = saved_last
 
 
 func _notification(what: int) -> void:
