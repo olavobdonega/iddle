@@ -253,8 +253,11 @@ func _strike() -> void:
 			continue
 		if absf(angle_difference(facing_angle, to_enemy.angle())) > SWORD_HALF_ARC:
 			continue
-		var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
-		e["hp"] = float(e["hp"]) - dmg
+		if GameState.zone().get("one_hit", false):
+			e["hp"] = 0.0
+		else:
+			var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
+			e["hp"] = float(e["hp"]) - dmg
 		if float(e["hp"]) <= 0.0:
 			_kill(e)
 

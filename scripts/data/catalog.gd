@@ -8,6 +8,7 @@ const ZONES := [
 		"name": "Planície de chegada",
 		"resource": "pontos",
 		"label": "Pontos",
+		"one_hit": true,  # nesta fase, cada golpe da espada derruba a criatura
 		"rate": 1.0,
 		"required_cp": 0,
 		"creatures": [
