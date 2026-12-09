@@ -1,34 +1,38 @@
 extends Control
 
-# Interface do protótipo: fundo por zona, painéis, botões estilizados e rolagem para celular.
-
-const ZONE_COLORS := ["#3b3a2f", "#1d3b2a", "#2f3e5c", "#2e3a2a", "#4a1f1a"]
-const ATTR_NAMES := {"force": "Força", "vitality": "Vitalidade", "agility": "Agilidade"}
+# Tela principal: mundo em tela cheia, barra superior com sucata, botão de menu
+# e painel com abas para Craftar, Evoluir (com pontos) e Zonas.
 
 const GOLD := Color("#f2c14e")
 const TEXT := Color("#eef0f5")
-const PANEL := Color(0.06, 0.07, 0.10, 0.85)
+const PANEL := Color(0.06, 0.07, 0.10, 0.9)
 const BUTTON := Color("#2b3142")
 const BUTTON_HOVER := Color("#3a4259")
 const BUTTON_DISABLED := Color("#1c2030")
 
-var _bg: ColorRect
-var _shown_zone := -1
-var _zone_title: Label
-var _status: Label
-var _log: Label
-var _zone_buttons: Array[Button] = []
-var _drone_button: Button
-var _attr_buttons := {}
-var _messages: Array[String] = []
+var _world: WorldView
+var _scrap_label: Label
+var _toast: Label
+var _toast_tween: Tween
+var _menu: Control
+var _tab_title: Label
+var _tab_content: VBoxContainer
+var _tab := "craft"
 
 
 func _ready() -> void:
 	theme = _make_theme()
-	_build_ui()
-	GameState.changed.connect(_refresh)
+
+	_world = WorldView.new()
+	_world.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_world)
+
+	_build_hud()
+	_build_menu()
+
+	GameState.changed.connect(_refresh_hud)
 	GameState.message.connect(_on_message)
-	_refresh()
+	_refresh_hud()
 
 
 # ---------- Tema ----------
@@ -46,7 +50,7 @@ func _make_theme() -> Theme:
 	t.set_color("font_pressed_color", "Button", Color.WHITE)
 	t.set_color("font_disabled_color", "Button", Color(TEXT, 0.35))
 	t.set_color("font_color", "Label", TEXT)
-	t.set_font_size("font_size", "Label", 30)
+	t.set_font_size("font_size", "Label", 28)
 	return t
 
 
@@ -70,123 +74,192 @@ func _panel_style() -> StyleBoxFlat:
 	return sb
 
 
-# ---------- Construção ----------
+# ---------- HUD ----------
 
-func _build_ui() -> void:
-	_bg = ColorRect.new()
-	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_bg.color = Color(ZONE_COLORS[0])
-	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_bg)
+func _build_hud() -> void:
+	var top := PanelContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_theme_stylebox_override("panel", _panel_style())
+	add_child(top)
+
+	_scrap_label = Label.new()
+	_scrap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_scrap_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(_scrap_label)
+
+	_toast = Label.new()
+	_toast.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_toast.offset_top = 170.0
+	_toast.offset_bottom = 220.0
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.modulate.a = 0.0
+	add_child(_toast)
+
+	var menu_btn := Button.new()
+	menu_btn.text = "Menu"
+	menu_btn.custom_minimum_size = Vector2(200, 90)
+	menu_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	menu_btn.offset_left = -220.0
+	menu_btn.offset_top = -110.0
+	menu_btn.offset_right = -20.0
+	menu_btn.offset_bottom = -20.0
+	menu_btn.pressed.connect(_open_menu)
+	add_child(menu_btn)
+
+
+# ---------- Menu ----------
+
+func _build_menu() -> void:
+	_menu = Control.new()
+	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu.visible = false
+	add_child(_menu)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0, 0, 0, 0.7)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_menu.add_child(dim)
+
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	panel.offset_left = 24.0
+	panel.offset_top = 80.0
+	panel.offset_right = -24.0
+	panel.offset_bottom = -24.0
+	panel.add_theme_stylebox_override("panel", _panel_style())
+	_menu.add_child(panel)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 14)
+	panel.add_child(col)
+
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 10)
+	col.add_child(tabs)
+	for pair in [["craft", "Craftar"], ["evolve", "Evoluir"], ["zones", "Zonas"]]:
+		var b := Button.new()
+		b.text = pair[1]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(_show_tab.bind(pair[0]))
+		tabs.add_child(b)
+
+	_tab_title = Label.new()
+	_tab_title.add_theme_font_size_override("font_size", 34)
+	_tab_title.add_theme_color_override("font_color", GOLD)
+	col.add_child(_tab_title)
 
 	var scroll := ScrollContainer.new()
-	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
-	add_child(scroll)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(scroll)
 
-	var root := VBoxContainer.new()
-	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_theme_constant_override("separation", 18)
-	scroll.add_child(root)
+	_tab_content = VBoxContainer.new()
+	_tab_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_content.add_theme_constant_override("separation", 12)
+	scroll.add_child(_tab_content)
 
-	var title := Label.new()
-	title.text = "ORIN KAPPA"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 44)
-	title.add_theme_color_override("font_color", GOLD)
-	root.add_child(title)
+	var close := Button.new()
+	close.text = "Fechar"
+	close.pressed.connect(_close_menu)
+	col.add_child(close)
 
-	_zone_title = Label.new()
-	_zone_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_zone_title.add_theme_font_size_override("font_size", 34)
-	root.add_child(_zone_title)
 
-	var status_panel := PanelContainer.new()
-	status_panel.add_theme_stylebox_override("panel", _panel_style())
-	_status = Label.new()
-	status_panel.add_child(_status)
-	root.add_child(status_panel)
+func _open_menu() -> void:
+	_menu.visible = true
+	_show_tab("craft")
 
-	root.add_child(_section("Mapa"))
-	var map_panel := PanelContainer.new()
-	map_panel.add_theme_stylebox_override("panel", _panel_style())
-	map_panel.add_child(MapView.new())
-	root.add_child(map_panel)
 
-	root.add_child(_section("Zonas"))
+func _close_menu() -> void:
+	_menu.visible = false
+
+
+func _show_tab(tab: String) -> void:
+	_tab = tab
+	for child in _tab_content.get_children():
+		_tab_content.remove_child(child)
+		child.queue_free()
+
+	match tab:
+		"craft":
+			_tab_title.text = "Craftar (sucata)"
+			_fill_craft()
+		"evolve":
+			_tab_title.text = "Evoluir (pontos: %d)" % GameState.points
+			_fill_evolve()
+		"zones":
+			_tab_title.text = "Zonas"
+			_fill_zones()
+
+
+func _fill_craft() -> void:
+	for recipe in Recipes.RECIPES:
+		var cost := GameState.craft_cost(recipe)
+		var owned := int(GameState.crafted.get(recipe["id"], 0))
+		var b := _item_button("%s  —  %d sucata  (x%d)" % [recipe["name"], cost, owned])
+		b.disabled = float(GameState.resources["scrap"]) < cost
+		b.pressed.connect(_on_craft.bind(recipe["id"]))
+
+
+func _fill_evolve() -> void:
+	for attr in GameState.ATTR_KEYS:
+		var cost := GameState.evolve_cost(attr)
+		var b := _item_button("%s nível %d  —  %d ponto(s)" % [Recipes.ATTR_NAMES[attr], GameState.attributes[attr], cost])
+		b.disabled = GameState.points < cost
+		b.pressed.connect(_on_evolve.bind(attr))
+
+
+func _fill_zones() -> void:
 	for i in Catalog.ZONES.size():
-		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(0, 90)
-		btn.add_theme_stylebox_override("normal", _box(Color(ZONE_COLORS[i]).lightened(0.2), 16))
-		btn.pressed.connect(GameState.enter_zone.bind(i))
-		root.add_child(btn)
-		_zone_buttons.append(btn)
-
-	root.add_child(_section("Drones"))
-	_drone_button = Button.new()
-	_drone_button.custom_minimum_size = Vector2(0, 90)
-	_drone_button.pressed.connect(GameState.buy_drone)
-	root.add_child(_drone_button)
-
-	root.add_child(_section("Evolução"))
-	for attr in ATTR_NAMES:
-		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(0, 90)
-		btn.pressed.connect(GameState.upgrade_attribute.bind(attr))
-		root.add_child(btn)
-		_attr_buttons[attr] = btn
-
-	root.add_child(_section("Registro"))
-	var log_panel := PanelContainer.new()
-	log_panel.add_theme_stylebox_override("panel", _panel_style())
-	_log = Label.new()
-	_log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_log.add_theme_font_size_override("font_size", 26)
-	log_panel.add_child(_log)
-	root.add_child(log_panel)
+		var zd: Dictionary = Catalog.ZONES[i]
+		var marker := "  (atual)" if i == GameState.current_zone else ""
+		var b := _item_button("%s  —  CP %d%s" % [zd["name"], int(zd["required_cp"]), marker])
+		b.disabled = i == GameState.current_zone or not GameState.can_enter(i)
+		b.pressed.connect(_on_zone.bind(i))
 
 
-func _section(text: String) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", 26)
-	label.add_theme_color_override("font_color", GOLD)
-	return label
+func _item_button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0, 80)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_content.add_child(b)
+	return b
+
+
+func _on_craft(recipe_id: String) -> void:
+	GameState.craft(recipe_id)
+	_show_tab("craft")
+
+
+func _on_evolve(attr: String) -> void:
+	GameState.evolve(attr)
+	_show_tab("evolve")
+
+
+func _on_zone(index: int) -> void:
+	if GameState.enter_zone(index):
+		_close_menu()
 
 
 # ---------- Atualização ----------
 
-func _refresh() -> void:
-	var z: Dictionary = GameState.zone()
-	_zone_title.text = z["name"]
-
-	if _shown_zone != GameState.current_zone:
-		_shown_zone = GameState.current_zone
-		create_tween().tween_property(_bg, "color", Color(ZONE_COLORS[_shown_zone]), 0.6)
-
-	var lines: Array[String] = []
-	lines.append("Poder de combate: %d" % GameState.combat_power())
-	lines.append("Drones: %d" % GameState.drones)
-	for zone_data in Catalog.ZONES:
-		var key: String = zone_data["resource"]
-		lines.append("%s: %d" % [zone_data["label"], int(GameState.resources.get(key, 0.0))])
-	_status.text = "\n".join(lines)
-
-	for i in Catalog.ZONES.size():
-		var zd: Dictionary = Catalog.ZONES[i]
-		var btn := _zone_buttons[i]
-		var marker := "  (atual)" if i == GameState.current_zone else ""
-		btn.text = "%s  [CP %d]%s" % [zd["name"], int(zd["required_cp"]), marker]
-		btn.disabled = i == GameState.current_zone or not GameState.can_enter(i)
-
-	_drone_button.text = "Construir drone (%d sucata)" % GameState.drone_cost()
-
-	for attr in _attr_buttons:
-		var btn: Button = _attr_buttons[attr]
-		btn.text = "%s nível %d (%d sucata)" % [ATTR_NAMES[attr], GameState.attributes[attr], GameState.attribute_cost(attr)]
+func _refresh_hud() -> void:
+	_scrap_label.text = "Sucata: %d    Pontos: %d    Poder: %d\n%s" % [
+		int(GameState.resources["scrap"]),
+		GameState.points,
+		GameState.combat_power(),
+		GameState.zone()["name"],
+	]
 
 
 func _on_message(text: String) -> void:
-	_messages.append(text)
-	if _messages.size() > 3:
-		_messages.pop_front()
-	_log.text = "\n".join(_messages)
+	_toast.text = text
+	_toast.modulate.a = 1.0
+	if _toast_tween and _toast_tween.is_valid():
+		_toast_tween.kill()
+	_toast_tween = create_tween()
+	_toast_tween.tween_interval(1.8)
+	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.6)
