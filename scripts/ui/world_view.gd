@@ -1,9 +1,9 @@
 class_name WorldView
 extends Control
 
-# Bioma 1 em tela cheia. O explorador anda arrastando o dedo (joystick flutuante):
-# a bolinha aparece onde o toque começa e o personagem segue a direção do arrasto.
-# Inimigos vêm na direção do explorador, caem sucata ao morrer e a sucata é coletada ao passar por cima.
+# Bioma 1 em tela cheia. O joystick flutuante move o explorador e a espada ataca sozinha o que está
+# à frente dele. Os inimigos cercam o explorador: golpes vindos de trás ou dos lados causam dano,
+# golpes de frente são aparados pela espada.
 
 const WORLD_SIZE := Vector2(2400.0, 2400.0)
 const SPAWN_POINT := Vector2(1200.0, 1200.0)
@@ -13,26 +13,29 @@ const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
 const PICKUP_BASE := 34.0
 const PORTAL_RANGE := 50.0
-const CONTACT_RANGE := 40.0
-const CHASE_RANGE := 700.0
-const CHASE_SPEED := 120.0
-const WANDER_SPEED := 60.0
-const WANDER_RADIUS := 150.0
+const CONTACT_RANGE := 44.0
+const ENEMY_ATTACK_COOLDOWN := 1.0
+const ENEMY_SPEED_MIN := 60.0
+const ENEMY_SPEED_RANGE := 50.0
+const FRONT_DOT := 0.5                 # cos(60°): golpes dentro desse cone são aparados pela espada
+const SWORD_RANGE := 72.0
+const SWORD_HALF_ARC := 1.05           # ~60° para cada lado
+const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, em segundos
 const SPAWN_MIN_DIST := 600.0
 const EDGE_MARGIN := 80.0
 const BASE_PILE_CAP := 10
 const BASE_PILE_INTERVAL := 8.0
 const BASE_PILE_VALUE := 5.0
 const DROP_LIFE := 45.0
-const CREATURES_START := 6
-const CREATURES_END := 18
-const SPAWN_INTERVAL_START := 8.0
-const SPAWN_INTERVAL_END := 3.0
+const ENEMIES_START := 10
+const ENEMIES_END := 28
+const SPAWN_INTERVAL_START := 4.0
+const SPAWN_INTERVAL_END := 1.2
 
 var _player_tex: Texture2D
 var _scrap_tex: Texture2D
 var _player_pos := SPAWN_POINT
-var _facing := 1.0
+var _facing_dir := Vector2.RIGHT
 var _drag_active := false
 var _anchor := Vector2.ZERO
 var _knob := Vector2.ZERO
@@ -40,10 +43,15 @@ var _camera := Vector2.ZERO
 var _base_color := Color.BLACK
 var _decor: Array[Dictionary] = []
 var _piles: Array[Dictionary] = []      # {pos, value, life}; life < 0 = pilha base permanente
-var _creatures: Array[Dictionary] = []  # {data, pos, home, target, timer, color, alive}
+var _enemies: Array[Dictionary] = []    # {data, pos, hp, max_hp, speed, cd, color, alive}
 var _rng := RandomNumberGenerator.new()
 var _spawn_timer := 0.0
 var _pile_timer := 0.0
+var _sword_timer := 0.0
+var _swing_t := -1.0                    # progresso do golpe visual (-1 = sem golpe)
+var _swing_duration := SWORD_SWING_MAX
+var _swing_angle := 0.0
+var _hit_flash := 0.0
 var _ready_to_play := false
 
 
@@ -78,30 +86,35 @@ func _build_floor(index: int) -> void:
 	_rng.randomize()
 
 	_player_pos = SPAWN_POINT
-	_facing = 1.0
+	_facing_dir = Vector2.RIGHT
 	_drag_active = false
+	_swing_t = -1.0
+	_hit_flash = 0.0
+	_sword_timer = 0.0
+
 	_piles.clear()
 	for i in 6:
 		_spawn_pile(_random_point(), BASE_PILE_VALUE, -1.0)
 
-	_creatures.clear()
-	for i in CREATURES_START:
-		_spawn_creature()
+	_enemies.clear()
+	for i in ENEMIES_START:
+		_spawn_enemy()
 
 	_spawn_timer = SPAWN_INTERVAL_START
 	_pile_timer = BASE_PILE_INTERVAL
 
 
-func _spawn_creature() -> void:
+func _spawn_enemy() -> void:
 	var defs: Array = GameState.zone()["creatures"]
 	var data: Dictionary = defs.pick_random()
-	var pos := _far_point()
-	_creatures.append({
+	var hp := float(data["hp"])
+	_enemies.append({
 		"data": data,
-		"pos": pos,
-		"home": pos,
-		"target": pos,
-		"timer": 0.0,
+		"pos": _far_point(),
+		"hp": hp,
+		"max_hp": hp,
+		"speed": ENEMY_SPEED_MIN + _rng.randf() * ENEMY_SPEED_RANGE,
+		"cd": _rng.randf_range(0.0, ENEMY_ATTACK_COOLDOWN),
 		"color": Color(Palette.CREATURE_COLORS[GameState.floor_index]),
 		"alive": true,
 	})
@@ -118,18 +131,13 @@ func _random_point() -> Vector2:
 	)
 
 
-# Ponto longe do explorador, para os inimigos nascerem na borda e virem até ele.
+# Ponto longe do explorador, para os inimigos nascerem nas bordas e virem até ele.
 func _far_point() -> Vector2:
 	for i in 12:
 		var p := _random_point()
 		if p.distance_to(_player_pos) >= SPAWN_MIN_DIST:
 			return p
 	return _random_point()
-
-
-func _wander_point(home: Vector2) -> Vector2:
-	var offset := Vector2(_rng.randf_range(-WANDER_RADIUS, WANDER_RADIUS), _rng.randf_range(-WANDER_RADIUS, WANDER_RADIUS))
-	return _clamp_world(home + offset)
 
 
 func _clamp_world(p: Vector2) -> Vector2:
@@ -179,9 +187,11 @@ func _process(delta: float) -> void:
 		return
 
 	_move_player(delta)
+	_update_sword(delta)
 	_update_piles(delta)
 	_update_spawns(delta)
-	_update_creatures(delta)
+	_update_enemies(delta)
+	_hit_flash = maxf(0.0, _hit_flash - delta)
 	_check_portal()
 	_update_camera()
 	queue_redraw()
@@ -198,15 +208,53 @@ func _move_player(delta: float) -> void:
 	var strength := length / JOY_RADIUS
 	var speed := PLAYER_SPEED * (1.0 + GameState.speed_bonus)
 	_player_pos = _clamp_world(_player_pos + dir * strength * speed * delta)
-	if absf(dir.x) > 0.2:
-		_facing = signf(dir.x)
+	_facing_dir = dir
+
+
+# A espada golpeia automaticamente na direção em que o explorador está virado.
+func _update_sword(delta: float) -> void:
+	if _swing_t >= 0.0:
+		_swing_t += delta / _swing_duration
+		if _swing_t >= 1.0:
+			_swing_t = -1.0
+
+	_sword_timer -= delta
+	if _sword_timer <= 0.0:
+		_sword_timer = GameState.sword_cooldown()
+		_swing_duration = minf(SWORD_SWING_MAX, _sword_timer * 0.5)
+		_swing_angle = _facing_dir.angle()
+		_swing_t = 0.0
+		_strike()
+
+
+func _strike() -> void:
+	var facing_angle := _facing_dir.angle()
+	for e in _enemies:
+		if not e["alive"]:
+			continue
+		var to_enemy: Vector2 = e["pos"] - _player_pos
+		if to_enemy.length() > SWORD_RANGE:
+			continue
+		if absf(angle_difference(facing_angle, to_enemy.angle())) > SWORD_HALF_ARC:
+			continue
+		var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
+		e["hp"] = float(e["hp"]) - dmg
+		if float(e["hp"]) <= 0.0:
+			_kill(e)
+
+
+func _kill(e: Dictionary) -> void:
+	e["alive"] = false
+	var data: Dictionary = e["data"]
+	GameState.enemy_killed(data)
+	_spawn_pile(e["pos"], GameState.drop_value(data), DROP_LIFE)
 
 
 func _update_piles(delta: float) -> void:
 	var pickup := PICKUP_BASE + GameState.pickup_bonus
 	for i in range(_piles.size() - 1, -1, -1):
 		var p := _piles[i]
-		if p["life"] >= 0.0:
+		if float(p["life"]) >= 0.0:
 			p["life"] = float(p["life"]) - delta
 			if float(p["life"]) <= 0.0:
 				_piles.remove_at(i)
@@ -221,9 +269,9 @@ func _update_spawns(delta: float) -> void:
 	var progress := clampf(1.0 - GameState.biome_time_left / RunData.BIOME_TIME, 0.0, 1.0)
 
 	_spawn_timer -= delta
-	var cap := int(lerpf(CREATURES_START, CREATURES_END, progress))
-	if _spawn_timer <= 0.0 and _creatures.size() < cap:
-		_spawn_creature()
+	var cap := int(lerpf(ENEMIES_START, ENEMIES_END, progress))
+	if _spawn_timer <= 0.0 and _enemies.size() < cap:
+		_spawn_enemy()
 		_spawn_timer = lerpf(SPAWN_INTERVAL_START, SPAWN_INTERVAL_END, progress)
 
 	_pile_timer -= delta
@@ -237,44 +285,38 @@ func _update_spawns(delta: float) -> void:
 			_spawn_pile(_random_point(), BASE_PILE_VALUE, -1.0)
 
 
-func _update_creatures(delta: float) -> void:
-	for c in _creatures:
+# Todos os inimigos perseguem. O ataque só acerta se não vier da frente do explorador.
+func _update_enemies(delta: float) -> void:
+	for e in _enemies:
 		if not _can_play():
 			break
-		var pos: Vector2 = c["pos"]
-		var dist := pos.distance_to(_player_pos)
-		if dist <= CONTACT_RANGE:
-			_fight(c)
+		if not e["alive"]:
 			continue
 
-		var move_target: Vector2
-		var speed := WANDER_SPEED
-		if dist <= CHASE_RANGE:
-			move_target = _player_pos
-			speed = CHASE_SPEED
-		else:
-			c["timer"] = float(c["timer"]) - delta
-			if c["timer"] <= 0.0:
-				c["target"] = _wander_point(c["home"])
-				c["timer"] = _rng.randf_range(2.0, 4.0)
-			move_target = c["target"]
+		var pos: Vector2 = e["pos"]
+		var to_player := _player_pos - pos
+		var dist := to_player.length()
+		e["cd"] = maxf(0.0, float(e["cd"]) - delta)
 
-		var to_target := move_target - pos
-		var d := to_target.length()
-		if d > 0.5:
-			c["pos"] = pos + to_target / d * minf(speed * delta, d)
+		if dist > CONTACT_RANGE * 0.6:
+			e["pos"] = pos + to_player / dist * minf(float(e["speed"]) * delta, dist)
 
-	for i in range(_creatures.size() - 1, -1, -1):
-		if not _creatures[i]["alive"]:
-			_creatures.remove_at(i)
+		if dist <= CONTACT_RANGE and float(e["cd"]) <= 0.0:
+			_enemy_attack(e)
+
+	for i in range(_enemies.size() - 1, -1, -1):
+		if not _enemies[i]["alive"]:
+			_enemies.remove_at(i)
 
 
-func _fight(c: Dictionary) -> void:
-	var data: Dictionary = c["data"]
-	var won := GameState.resolve_fight(data)
-	if won:
-		_spawn_pile(c["pos"], GameState.drop_value(data), DROP_LIFE)
-		c["alive"] = false
+func _enemy_attack(e: Dictionary) -> void:
+	e["cd"] = ENEMY_ATTACK_COOLDOWN
+	var to_enemy: Vector2 = (e["pos"] - _player_pos).normalized()
+	if _facing_dir.dot(to_enemy) >= FRONT_DOT:
+		return  # aparado pela espada
+	var dmg := maxf(1.0, float(e["data"]["atk"]) - GameState.player_def())
+	_hit_flash = 0.2
+	GameState.damage_player(dmg)
 
 
 func _check_portal() -> void:
@@ -307,20 +349,11 @@ func _draw() -> void:
 			var pos: Vector2 = p["pos"]
 			draw_texture_rect(_scrap_tex, Rect2(pos - Vector2(24, 24), Vector2(48, 48)), false)
 
-	for c in _creatures:
-		var cp: Vector2 = c["pos"]
-		draw_circle(cp + Vector2(0, 8), 14.0, Color(0, 0, 0, 0.3))
-		draw_circle(cp, 18.0, c["color"])
-		draw_circle(cp + Vector2(-6, -4), 3.0, Color.BLACK)
-		draw_circle(cp + Vector2(6, -4), 3.0, Color.BLACK)
+	for e in _enemies:
+		_draw_enemy(e)
 
-	if _player_tex:
-		draw_circle(_player_pos + Vector2(0, 26), 18.0, Color(0, 0, 0, 0.3))
-		var x := _player_pos.x - PLAYER_SIZE / 2.0
-		var y := _player_pos.y - PLAYER_SIZE + 8.0
-		# Largura negativa espelha o sprite quando o explorador anda para a esquerda.
-		var rect := Rect2(x + PLAYER_SIZE if _facing < 0.0 else x, y, PLAYER_SIZE * _facing, PLAYER_SIZE)
-		draw_texture_rect(_player_tex, rect, false)
+	_draw_player()
+	_draw_sword()
 
 	draw_set_transform(Vector2.ZERO)
 
@@ -331,6 +364,41 @@ func _draw() -> void:
 		draw_circle(_anchor, JOY_RADIUS, Color(1, 1, 1, 0.08))
 		draw_arc(_anchor, JOY_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
 		draw_circle(knob, 34.0, Color(1, 1, 1, 0.35))
+
+
+func _draw_enemy(e: Dictionary) -> void:
+	var cp: Vector2 = e["pos"]
+	draw_circle(cp + Vector2(0, 8), 14.0, Color(0, 0, 0, 0.3))
+	draw_circle(cp, 18.0, e["color"])
+	draw_circle(cp + Vector2(-6, -4), 3.0, Color.BLACK)
+	draw_circle(cp + Vector2(6, -4), 3.0, Color.BLACK)
+	var ratio := clampf(float(e["hp"]) / float(e["max_hp"]), 0.0, 1.0)
+	draw_rect(Rect2(cp + Vector2(-18, -30), Vector2(36, 5)), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(cp + Vector2(-18, -30), Vector2(36 * ratio, 5)), Color("#e0572f"))
+
+
+func _draw_player() -> void:
+	if not _player_tex:
+		return
+	draw_circle(_player_pos + Vector2(0, 26), 18.0, Color(0, 0, 0, 0.3))
+	var x := _player_pos.x - PLAYER_SIZE / 2.0
+	var y := _player_pos.y - PLAYER_SIZE + 8.0
+	var flip := -1.0 if _facing_dir.x < 0.0 else 1.0
+	# Largura negativa espelha o sprite quando o explorador olha para a esquerda.
+	var rect := Rect2(x + PLAYER_SIZE if flip < 0.0 else x, y, PLAYER_SIZE * flip, PLAYER_SIZE)
+	var tint := Color(1, 0.45, 0.45, 1) if _hit_flash > 0.0 else Color.WHITE
+	draw_texture_rect(_player_tex, rect, false, tint)
+
+
+# Golpe da espada: um arco que varre a frente do explorador.
+func _draw_sword() -> void:
+	if _swing_t < 0.0:
+		return
+	var start := _swing_angle - SWORD_HALF_ARC
+	var current := start + clampf(_swing_t, 0.0, 1.0) * SWORD_HALF_ARC * 2.0
+	draw_arc(_player_pos, SWORD_RANGE, start, current, 16, Color(1, 1, 1, 0.35), 10.0)
+	var tip := _player_pos + Vector2.from_angle(current) * SWORD_RANGE
+	draw_line(_player_pos, tip, Color("#dfe6f0"), 6.0)
 
 
 func _draw_portal() -> void:

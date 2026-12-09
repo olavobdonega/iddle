@@ -25,6 +25,7 @@ const LEVEL_UPGRADES := [
 	{"id": "harvest", "name": "Coleta +25%", "desc": "Mais sucata por vitória e por drone"},
 	{"id": "drone", "name": "Drone extra", "desc": "Um drone coletor a mais"},
 	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada vitória"},
+	{"id": "sword", "name": "Espada veloz", "desc": "+25% de velocidade de ataque da espada"},
 ]
 
 # Melhorias permanentes compradas com fragmentos entre as runs.

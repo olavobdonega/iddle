@@ -26,6 +26,8 @@ const META_BASE_COST := 2
 const SCRAP_START_BONUS := 30.0
 const ENGINE_BONUS := 0.25
 const MAGNET_BONUS := 60.0
+const SWORD_BASE_COOLDOWN := 0.9      # segundos entre golpes da espada, sem melhorias
+const SWORD_SPEED_STEP := 0.25        # cada melhoria de espada aumenta a velocidade em 25%
 
 # Meta-progressão (salva)
 var fragments := 0
@@ -56,6 +58,7 @@ var drones := 0
 var lifesteal := 0.0
 var pickup_bonus := 0.0
 var speed_bonus := 0.0
+var sword_level := 0
 var owned_abilities: Array[String] = []
 
 var _save_timer := 0.0
@@ -113,6 +116,7 @@ func start_run() -> void:
 	lifesteal = 0.0
 	pickup_bonus = 0.0
 	speed_bonus = 0.0
+	sword_level = 0
 	owned_abilities.clear()
 	run_force = 2 + int(meta["force"])
 	run_vit = 3 + int(meta["vitality"])
@@ -185,23 +189,32 @@ func add_scrap(amount: float) -> void:
 	changed.emit()
 
 
-# Combate automático. Vitória dá pontos e XP; derrota encerra a run.
-func resolve_fight(enemy: Dictionary) -> bool:
-	var result: Dictionary = Combat.fight(hp, player_atk(), player_def(), enemy)
-	hp = float(result["hp_left"])
-	if result["won"]:
-		kills += 1
-		points = mini(points + 1, RunData.POINTS_TARGET)
-		if lifesteal > 0.0:
-			hp = minf(max_hp(), hp + lifesteal)
-		message.emit("%s derrotado." % enemy["name"])
-		if points == RunData.POINTS_TARGET:
-			message.emit("Portal liberado!")
-		_add_xp(1)
-	else:
+# Tempo entre golpes da espada. Cada melhoria de espada deixa a lâmina mais rápida.
+func sword_cooldown() -> float:
+	return SWORD_BASE_COOLDOWN / (1.0 + SWORD_SPEED_STEP * sword_level)
+
+
+# Chamado pelo mundo quando um inimigo morre por golpes da espada.
+func enemy_killed(enemy: Dictionary) -> void:
+	kills += 1
+	points = mini(points + 1, RunData.POINTS_TARGET)
+	if lifesteal > 0.0:
+		hp = minf(max_hp(), hp + lifesteal)
+	message.emit("%s derrotado." % enemy["name"])
+	if points == RunData.POINTS_TARGET:
+		message.emit("Portal liberado!")
+	_add_xp(1)
+	changed.emit()
+
+
+# Chamado pelo mundo quando um inimigo acerta o explorador por trás ou pelos lados.
+func damage_player(amount: float) -> void:
+	if not run_active or paused:
+		return
+	hp = maxf(0.0, hp - amount)
+	if hp <= 0.0:
 		end_run(false, "morte")
 	changed.emit()
-	return result["won"]
 
 
 # ---------- Níveis e melhorias da run ----------
@@ -240,6 +253,8 @@ func pick_upgrade(id: String) -> void:
 			drones += 1
 		"lifesteal":
 			lifesteal += 5.0
+		"sword":
+			sword_level += 1
 	pending_levels -= 1
 	if pending_levels > 0:
 		_offer_upgrades()
