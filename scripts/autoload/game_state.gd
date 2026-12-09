@@ -1,9 +1,8 @@
 extends Node
 
 # Estado do roguelike. Meta-progressão (fragmentos e melhorias permanentes) é salva;
-# a run atual é volátil. Cristais espalhados pelo mapa dão pontos, que são gastos na loja do portal.
-# O portal libera quando o bioma acumula pontos suficientes coletados. Criaturas derrotadas
-# soltam orbes de XP; cada orbe coletado dá 1 de XP, e ao completar o XP o jogador escolhe uma melhoria.
+# a run atual é volátil. O bioma é vencido sobrevivendo até o tempo acabar.
+# Criaturas derrotadas soltam cristais (que dão XP da run) e, às vezes, orbes (moeda da loja).
 
 signal changed
 signal message(text: String)
@@ -42,8 +41,7 @@ var paused := false
 var floor_index := 0
 var floors_cleared := 0
 var kills := 0
-var orbs := 0              # orbes disponíveis para gastar na loja
-var portal_progress := 0   # pontos coletados neste bioma (libera o portal)
+var orbs := 0              # moeda para comprar habilidades e reparar na loja
 var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
 var xp := 0
@@ -53,7 +51,7 @@ var run_force := 2
 var run_vit := 3
 var run_agi := 1
 var hp := 30.0
-var harvest_bonus := 0     # pontos extras por cristal
+var harvest_bonus := 0      # orbes extras por orbe coletado
 var lifesteal := 0.0
 var pickup_bonus := 0.0
 var speed_bonus := 0.0
@@ -92,10 +90,6 @@ func zone() -> Dictionary:
 	return Catalog.ZONES[floor_index]
 
 
-func portal_open() -> bool:
-	return portal_progress >= RunData.PORTAL_TARGET
-
-
 func time_text() -> String:
 	var t := int(maxf(0.0, biome_time_left))
 	return "%02d:%02d" % [t / 60, t % 60]
@@ -110,7 +104,6 @@ func start_run() -> void:
 	floors_cleared = 0
 	kills = 0
 	orbs = int(meta["points"]) * START_ORBS_BONUS
-	portal_progress = 0
 	biome_time_left = RunData.BIOME_TIME
 	level = 1
 	xp = 0
@@ -134,7 +127,7 @@ func start_run() -> void:
 	runs_played += 1
 	run_started.emit()
 	floor_changed.emit(floor_index)
-	message.emit("Bioma 1: colete %d pontos de cristal para abrir o portal." % RunData.PORTAL_TARGET)
+	message.emit("Bioma 1: sobreviva até o tempo acabar. Cristais dão XP.")
 	changed.emit()
 
 
@@ -161,25 +154,7 @@ func end_run(victory: bool, reason := "") -> void:
 	changed.emit()
 
 
-# Sai do bioma pelo portal. No bioma 1 isso encerra a run como vitória.
-# Os pontos acumulados continuam disponíveis; só o progresso do portal recomeça.
-func descend() -> void:
-	if not run_active or not paused:
-		return
-	floors_cleared += 1
-	workshop_closed.emit()
-	if floor_index + 1 >= RunData.PLAYABLE_BIOMES:
-		end_run(true, "vitoria")
-		return
-	floor_index += 1
-	portal_progress = 0
-	biome_time_left = RunData.BIOME_TIME
-	paused = false
-	floor_changed.emit(floor_index)
-	message.emit("Você desce para %s." % zone()["name"])
-	changed.emit()
-
-
+# Abre a loja de habilidades. Pausa o mundo enquanto ela estiver aberta.
 func open_workshop() -> void:
 	if paused or not run_active:
 		return
@@ -187,19 +162,19 @@ func open_workshop() -> void:
 	workshop_opened.emit()
 
 
+# Fecha a loja e volta para a batalha.
+func close_workshop() -> void:
+	if not run_active or not paused or pending_levels > 0:
+		return
+	paused = false
+	workshop_closed.emit()
+	changed.emit()
+
+
 # ---------- Coleta no mapa ----------
 
-func crystal_value() -> int:
-	return 1 + harvest_bonus
-
-
 func collect_crystal() -> void:
-	var was_open := portal_open()
-	var value := crystal_value()
-	portal_progress += value
 	_add_xp(xp_per_crystal)
-	if not was_open and portal_open():
-		message.emit("Portal liberado!")
 	changed.emit()
 
 
@@ -208,9 +183,9 @@ func collect_sap() -> void:
 	changed.emit()
 
 
-# Orbe: moeda para comprar habilidades na loja do portal.
+# Orbe: moeda para comprar habilidades na loja.
 func collect_orb() -> void:
-	orbs += 1
+	orbs += 1 + harvest_bonus
 	changed.emit()
 
 
@@ -295,7 +270,7 @@ func pick_upgrade(id: String) -> void:
 	changed.emit()
 
 
-# ---------- Oficina e loja do portal ----------
+# ---------- Loja de habilidades ----------
 
 func buy_ability(id: String) -> bool:
 	var data := _find_ability(id)
@@ -366,7 +341,8 @@ func _process(delta: float) -> void:
 		hp = minf(max_hp(), hp + regen * delta)
 		if biome_time_left <= 0.0:
 			biome_time_left = 0.0
-			end_run(false, "tempo")
+			floors_cleared += 1
+			end_run(true, "vitoria")
 			return
 
 	_emit_timer += delta

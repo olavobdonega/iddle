@@ -2,18 +2,16 @@ class_name WorldView
 extends Control
 
 # Bioma 1 em tela cheia. O joystick flutuante move o explorador e a espada ataca sozinha o que está
-# à frente dele. Cristais (pontos) e seivas (cura) ficam espalhados pelo mapa e precisam ser procurados.
-# Criaturas derrotadas soltam um orbe de XP. Os inimigos cercam o explorador: golpes vindos de trás
+# à frente dele. Cristais (XP) e seivas (cura) ficam espalhados pelo mapa e precisam ser procurados.
+# Criaturas derrotadas soltam cristais e, às vezes, orbes. Os inimigos cercam o explorador: golpes vindos de trás
 # ou dos lados causam dano, golpes de frente são aparados pela espada.
 
 const WORLD_SIZE := Vector2(2400.0, 2400.0)
 const SPAWN_POINT := Vector2(1200.0, 1200.0)
-const PORTAL_POS := Vector2(2100.0, 2100.0)
 const PLAYER_SIZE := 64.0
 const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
 const PICKUP_BASE := 34.0
-const PORTAL_RANGE := 50.0
 const CONTACT_RANGE := 44.0
 const ENEMY_ATTACK_COOLDOWN := 1.0
 const ENEMY_SPEED_MIN := 60.0
@@ -209,7 +207,6 @@ func _process(delta: float) -> void:
 	_update_spawns(delta)
 	_update_enemies(delta)
 	_hit_flash = maxf(0.0, _hit_flash - delta)
-	_check_portal()
 	_update_camera()
 	queue_redraw()
 
@@ -365,12 +362,6 @@ func _enemy_attack(e: Dictionary) -> void:
 	GameState.damage_player(dmg)
 
 
-func _check_portal() -> void:
-	if GameState.portal_open() and _player_pos.distance_to(PORTAL_POS) <= PORTAL_RANGE:
-		_drag_active = false
-		GameState.open_workshop()
-
-
 func _update_camera() -> void:
 	var max_x := maxf(0.0, WORLD_SIZE.x - size.x)
 	var max_y := maxf(0.0, WORLD_SIZE.y - size.y)
@@ -387,8 +378,6 @@ func _draw() -> void:
 	for d in _decor:
 		var shade := _base_color.lightened(0.12) if d["light"] else _base_color.darkened(0.2)
 		draw_circle(d["pos"], d["radius"], shade)
-
-	_draw_portal()
 
 	for it in _items:
 		_draw_item(it)
@@ -473,9 +462,3 @@ func _draw_sword() -> void:
 	draw_circle(hand, 5.0, Color("#8e5ea2"))
 
 
-func _draw_portal() -> void:
-	var open := GameState.portal_open()
-	var ring := Color("#f2c14e") if open else Color(0.3, 0.3, 0.35)
-	draw_circle(PORTAL_POS, 46.0, Color(0, 0, 0, 0.35))
-	draw_circle(PORTAL_POS, 40.0, ring)
-	draw_circle(PORTAL_POS, 22.0, _base_color.darkened(0.4))

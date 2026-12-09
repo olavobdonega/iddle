@@ -1,7 +1,7 @@
 extends Control
 
-# Interface do roguelike: tela base com meta-progressão, HUD do bioma (tempo, portal, pontos, XP),
-# escolha de melhoria ao subir de nível, oficina e loja do portal, e resumo da run.
+# Interface do roguelike: tela base com meta-progressão, HUD do bioma (tempo, orbes, XP),
+# escolha de melhoria ao subir de nível, loja de habilidades acessada durante a run, e resumo da run.
 
 const GOLD := Color("#f2c14e")
 const TEXT := Color("#eef0f5")
@@ -206,6 +206,17 @@ func _build_run_layer() -> void:
 	quit.pressed.connect(_on_quit)
 	_run_layer.add_child(quit)
 
+	var shop := Button.new()
+	shop.text = "Loja"
+	shop.custom_minimum_size = Vector2(200, 90)
+	shop.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	shop.offset_left = -220.0
+	shop.offset_top = -110.0
+	shop.offset_right = -20.0
+	shop.offset_bottom = -20.0
+	shop.pressed.connect(GameState.open_workshop)
+	_run_layer.add_child(shop)
+
 
 func _on_quit() -> void:
 	GameState.end_run(false, "desistencia")
@@ -273,11 +284,11 @@ func _hide_upgrades() -> void:
 	_upgrade["overlay"].visible = false
 
 
-# Oficina e loja, abertas ao chegar no portal.
+# Loja de habilidades, aberta pelo botão Loja durante a run.
 func _show_workshop() -> void:
 	var col: VBoxContainer = _workshop["col"]
 	_clear(col)
-	_add_label(col, "Portal do bioma", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Loja", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	_add_label(col, "Orbes: %d    Vida: %d/%d" % [GameState.orbs, int(GameState.hp), int(GameState.max_hp())],
 		28, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 
@@ -296,9 +307,8 @@ func _show_workshop() -> void:
 	repair.disabled = GameState.orbs < GameState.REPAIR_COST
 	repair.pressed.connect(_on_repair)
 
-	var last_biome := GameState.floor_index + 1 >= RunData.PLAYABLE_BIOMES
-	var go := _add_button(col, "Concluir o bioma" if last_biome else "Descer para o próximo bioma")
-	go.pressed.connect(GameState.descend)
+	var back_to_run := _add_button(col, "Voltar à batalha")
+	back_to_run.pressed.connect(GameState.close_workshop)
 
 	_workshop["overlay"].visible = true
 
@@ -335,12 +345,10 @@ func _on_run_ended(summary: Dictionary) -> void:
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d: %s    Tempo %s\nPortal %d/%d    Orbes %d    Nível %d (XP %d/%d)\nVida %d/%d    Força %d    Agilidade %d    Espada %d" % [
+	_hud.text = "Bioma %d: %s    Tempo %s\nOrbes %d    Nível %d (XP %d/%d)\nVida %d/%d    Força %d    Agilidade %d    Espada %d" % [
 		GameState.floor_index + 1,
 		GameState.zone()["name"],
 		GameState.time_text(),
-		GameState.portal_progress,
-		RunData.PORTAL_TARGET,
 		GameState.orbs,
 		GameState.level,
 		GameState.xp,

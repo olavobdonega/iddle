@@ -6,10 +6,9 @@ extends RefCounted
 const FLOOR_COUNT := 5          # biomas planejados no total
 const PLAYABLE_BIOMES := 1      # biomas já jogáveis (foco atual: bioma 1)
 const BIOME_TIME := 17.0 * 60.0 # duração de cada bioma em segundos (15 a 20 minutos)
-const PORTAL_TARGET := 25       # pontos de cristal coletados no bioma para liberar o portal
 const META_MAX := 5
 
-# Habilidades compradas na loja do portal com pontos (permanentes durante a run).
+# Habilidades compradas na loja com orbes (permanentes durante a run).
 const ABILITIES := [
 	{"id": "magnet", "name": "Imã de cristais", "cost": 40, "desc": "Coleta cristais e itens de mais longe"},
 	{"id": "plating", "name": "Carapaça", "cost": 60, "desc": "+2 de Agilidade nesta run"},
@@ -22,7 +21,7 @@ const LEVEL_UPGRADES := [
 	{"id": "force", "name": "Força +1", "desc": "+1 de Força nesta run"},
 	{"id": "vitality", "name": "Vitalidade +1", "desc": "+10 de vida máxima e cura de 10"},
 	{"id": "agility", "name": "Agilidade +1", "desc": "+1 de Agilidade nesta run"},
-	{"id": "harvest", "name": "Garimpeiro", "desc": "Cada cristal vale 1 ponto a mais"},
+	{"id": "harvest", "name": "Garimpeiro", "desc": "Cada orbe rende 1 a mais"},
 	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada criatura derrotada"},
 	{"id": "sword", "name": "Espada veloz", "desc": "+25% de velocidade de ataque da espada"},
 	{"id": "reach", "name": "Espada longa", "desc": "+18 de alcance da espada"},
