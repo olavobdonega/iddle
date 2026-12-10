@@ -9,6 +9,9 @@ extends Control
 const WORLD_SIZE := Vector2(2400.0, 2400.0)
 const SPAWN_POINT := Vector2(1200.0, 1200.0)
 const PLAYER_SIZE := 64.0
+const PLAYER_SPRITE_OFFSET := Vector2(-32.0, -58.0)
+const SWORD_PIVOT_OFFSET := Vector2(0.0, -15.0)
+const REINFORCEMENT_CHANCE := 0.25
 const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
 const PICKUP_BASE := 34.0
@@ -55,6 +58,8 @@ var _sword_timer := 0.0
 var _swing_t := -1.0                    # progresso do golpe visual (-1 = sem golpe)
 var _swing_duration := SWORD_SWING_MAX
 var _swing_angle := 0.0
+var _reinforcement_spawned := false
+var _show_attack_debug := false
 var _hit_flash := 0.0
 var _ready_to_play := false
 
@@ -93,6 +98,8 @@ func _build_floor(index: int) -> void:
 	_facing_dir = Vector2.RIGHT
 	_drag_active = false
 	_swing_t = -1.0
+	_reinforcement_spawned = false
+	_show_attack_debug = false
 	_hit_flash = 0.0
 	_sword_timer = 0.0
 
@@ -114,6 +121,11 @@ func _build_floor(index: int) -> void:
 func _spawn_enemy() -> void:
 	var defs: Array = GameState.zone()["creatures"]
 	var data: Dictionary = defs.pick_random()
+	var reinforcement: Dictionary = GameState.zone().get("reinforcement", {})
+	if GameState.wave_reward_claimed and not reinforcement.is_empty():
+		if not _reinforcement_spawned or _rng.randf() < REINFORCEMENT_CHANCE:
+			data = reinforcement
+			_reinforcement_spawned = true
 	var hp := float(data["hp"])
 	_enemies.append({
 		"data": data,
@@ -122,7 +134,7 @@ func _spawn_enemy() -> void:
 		"max_hp": hp,
 		"speed": ENEMY_SPEED_MIN + _rng.randf() * ENEMY_SPEED_RANGE,
 		"cd": _rng.randf_range(0.0, ENEMY_ATTACK_COOLDOWN),
-		"color": Color(Palette.CREATURE_COLORS[GameState.floor_index]),
+		"color": Color("#8796ad") if data == reinforcement else Color(Palette.CREATURE_COLORS[GameState.floor_index]),
 		"alive": true,
 	})
 
@@ -160,6 +172,13 @@ func _clamp_world(p: Vector2) -> Vector2:
 
 
 # ---------- Entrada (joystick flutuante) ----------
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if GameState.playtest_run and _can_play() and event is InputEventKey:
+		if event.pressed and not event.echo and event.keycode == KEY_F3:
+			_show_attack_debug = not _show_attack_debug
+			queue_redraw()
+
 
 func _gui_input(event: InputEvent) -> void:
 	if not _can_play():
@@ -231,7 +250,11 @@ func _reach() -> float:
 
 
 func _half_arc() -> float:
-	return SWORD_HALF_ARC + GameState.arc_bonus
+	return minf(PI, SWORD_HALF_ARC + GameState.arc_bonus)
+
+
+func _sword_pivot() -> Vector2:
+	return _player_pos + SWORD_PIVOT_OFFSET
 
 
 # A espada golpeia automaticamente na direção em que o explorador está virado.
@@ -251,20 +274,17 @@ func _update_sword(delta: float) -> void:
 
 
 func _strike() -> void:
-	var facing_angle := _facing_dir.angle()
+	var pivot := _sword_pivot()
 	for e in _enemies:
 		if not e["alive"]:
 			continue
-		var to_enemy: Vector2 = e["pos"] - _player_pos
+		var to_enemy: Vector2 = e["pos"] - pivot
 		if to_enemy.length() > _reach():
 			continue
-		if absf(angle_difference(facing_angle, to_enemy.angle())) > _half_arc():
+		if absf(angle_difference(_swing_angle, to_enemy.angle())) > _half_arc():
 			continue
-		if GameState.zone().get("one_hit", false):
-			e["hp"] = 0.0
-		else:
-			var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
-			e["hp"] = float(e["hp"]) - dmg
+		var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
+		e["hp"] = float(e["hp"]) - dmg
 		if float(e["hp"]) <= 0.0:
 			_kill(e)
 
@@ -307,7 +327,7 @@ func _collect(kind: String) -> void:
 
 
 func _update_spawns(delta: float) -> void:
-	var progress := clampf(1.0 - GameState.biome_time_left / RunData.BIOME_TIME, 0.0, 1.0)
+	var progress := GameState.biome_progress()
 
 	_spawn_timer -= delta
 	var cap := int(lerpf(ENEMIES_START, ENEMIES_END, progress))
@@ -387,6 +407,8 @@ func _draw() -> void:
 
 	_draw_player()
 	_draw_sword()
+	if _show_attack_debug:
+		_draw_attack_debug()
 
 	draw_set_transform(Vector2.ZERO)
 
@@ -430,35 +452,42 @@ func _draw_enemy(e: Dictionary) -> void:
 func _draw_player() -> void:
 	if not _player_tex:
 		return
-	draw_circle(_player_pos + Vector2(0, 26), 18.0, Color(0, 0, 0, 0.3))
-	var x := _player_pos.x - PLAYER_SIZE / 2.0
-	var y := _player_pos.y - PLAYER_SIZE + 8.0
-	var flip := -1.0 if _facing_dir.x < 0.0 else 1.0
-	# Largura negativa espelha o sprite quando o explorador olha para a esquerda.
-	var rect := Rect2(x + PLAYER_SIZE if flip < 0.0 else x, y, PLAYER_SIZE * flip, PLAYER_SIZE)
+	draw_circle(_player_pos, 18.0, Color(0, 0, 0, 0.3))
+	var width := -PLAYER_SIZE if _facing_dir.x < 0.0 else PLAYER_SIZE
+	var rect := Rect2(_player_pos + PLAYER_SPRITE_OFFSET, Vector2(width, PLAYER_SIZE))
 	var tint := Color(1, 0.45, 0.45, 1) if _hit_flash > 0.0 else Color.WHITE
 	draw_texture_rect(_player_tex, rect, false, tint)
 
 
-# Golpe da espada: um arco que varre a frente do explorador.
 func _draw_sword() -> void:
 	if _swing_t < 0.0:
 		return
+	var pivot := _sword_pivot()
 	var start := _swing_angle - _half_arc()
-	var current := start + clampf(_swing_t, 0.0, 1.0) * _half_arc() * 2.0
+	var current := start + _swing_t * _half_arc() * 2.0
+	var reach := _reach()
+	if _swing_t > 0.0:
+		var trail := PackedVector2Array([pivot])
+		var steps := 32
+		for i in steps + 1:
+			var angle := lerpf(start, current, float(i) / steps)
+			trail.append(pivot + Vector2.from_angle(angle) * reach)
+		draw_colored_polygon(trail, Color(1, 1, 1, 0.18))
 
-	# Rastro do golpe: um setor que sai do próprio explorador até o alcance da espada.
-	var trail := PackedVector2Array([_player_pos])
-	var steps := 12
-	for i in steps + 1:
-		var a := lerpf(start, current, float(i) / steps)
-		trail.append(_player_pos + Vector2.from_angle(a) * _reach())
-	draw_colored_polygon(trail, Color(1, 1, 1, 0.18))
-
-	# Lâmina presa à mão do explorador, na direção atual do golpe.
 	var dir := Vector2.from_angle(current)
-	var hand := _player_pos + dir * 14.0
-	draw_line(hand, _player_pos + dir * _reach(), Color("#dfe6f0"), 6.0)
+	var hand := pivot + dir * 11.0
+	draw_line(hand, pivot + dir * reach, Color("#dfe6f0"), 6.0)
 	draw_circle(hand, 5.0, Color("#8e5ea2"))
 
 
+func _draw_attack_debug() -> void:
+	var pivot := _sword_pivot()
+	var facing := _swing_angle if _swing_t >= 0.0 else _facing_dir.angle()
+	var start := facing - _half_arc()
+	var end := facing + _half_arc()
+	var color := Color("#6ee7ff")
+	draw_circle(pivot, 3.0, color)
+	draw_arc(pivot, _reach(), start, end, 40, color, 2.0)
+	if _half_arc() < PI:
+		draw_line(pivot, pivot + Vector2.from_angle(start) * _reach(), color)
+		draw_line(pivot, pivot + Vector2.from_angle(end) * _reach(), color)

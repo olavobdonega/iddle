@@ -8,13 +8,13 @@ const ZONES := [
 		"name": "Planície de chegada",
 		"resource": "pontos",
 		"label": "Pontos",
-		"one_hit": true,  # nesta fase, cada golpe da espada derruba a criatura
 		"rate": 1.0,
 		"required_cp": 0,
 		"creatures": [
-			{"name": "Criatura dócil", "hp": 12, "atk": 2, "def": 0},
-			{"name": "Rastejante", "hp": 18, "atk": 3, "def": 1},
+			{"name": "Criatura dócil", "hp": 6, "atk": 2, "def": 0},
+			{"name": "Rastejante", "hp": 5, "atk": 3, "def": 1},
 		],
+		"reinforcement": {"name": "Rastejante blindado", "hp": 12, "atk": 4, "def": 2},
 	},
 	{
 		"name": "Floresta bioluminescente",

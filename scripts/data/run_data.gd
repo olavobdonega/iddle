@@ -6,6 +6,9 @@ extends RefCounted
 const FLOOR_COUNT := 5          # biomas planejados no total
 const PLAYABLE_BIOMES := 1      # biomas já jogáveis (foco atual: bioma 1)
 const BIOME_TIME := 17.0 * 60.0 # duração de cada bioma em segundos (15 a 20 minutos)
+const PLAYTEST_TIME := 4.0 * 60.0
+const REINFORCEMENT_PROGRESS := 0.2
+const WAVE_REWARD_ORBS := 40
 const META_MAX := 5
 
 # Habilidades compradas na loja com orbes (permanentes durante a run).

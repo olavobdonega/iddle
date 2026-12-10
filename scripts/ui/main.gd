@@ -131,6 +131,9 @@ func _build_base() -> void:
 	start.pressed.connect(GameState.start_run)
 	col.add_child(start)
 
+	var playtest := _add_button(col, "Playtest de 4 min (sem fragmentos)")
+	playtest.pressed.connect(GameState.start_run.bind(true))
+
 	_add_label(col, "Melhorias permanentes", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	_base_meta = VBoxContainer.new()
 	_base_meta.add_theme_constant_override("separation", 12)
