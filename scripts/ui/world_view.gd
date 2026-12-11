@@ -188,7 +188,14 @@ func _spawn_enemy() -> void:
 
 
 func _spawn_item(kind: String, pos: Vector2, life: float) -> void:
-	_items.append({"kind": kind, "pos": pos, "life": life})
+	var value := 1
+	if kind == "crystal":
+		var roll := _rng.randf()
+		if roll < 0.01:
+			value = 10
+		elif roll < 0.05:
+			value = 5
+	_items.append({"kind": kind, "pos": pos, "life": life, "value": value})
 
 
 func _count_permanent(kind: String) -> int:
@@ -429,15 +436,15 @@ func _update_items(delta: float) -> void:
 		var pos: Vector2 = it["pos"]
 		if pos.distance_to(_player_pos) <= pickup:
 			_items.remove_at(i)
-			_collect(String(it["kind"]))
+			_collect(String(it["kind"]), int(it.get("value", 1)))
 			if not _can_play():
 				break
 
 
-func _collect(kind: String) -> void:
+func _collect(kind: String, value: int = 1) -> void:
 	match kind:
 		"crystal":
-			GameState.collect_crystal()
+			GameState.collect_crystal(value)
 		"sap":
 			GameState.collect_sap()
 		"orb":
@@ -637,25 +644,82 @@ func _draw() -> void:
 		draw_circle(knob, 34.0, Color(1, 1, 1, 0.35))
 
 
+# Coletáveis animados, desenhados em coordenadas do mundo.
 func _draw_item(it: Dictionary) -> void:
-	var pos: Vector2 = it["pos"]
+	var ground: Vector2 = it["pos"]
+	if not Rect2(_camera, get_viewport_rect().size).grow(48.0).has_point(ground):
+		return
+	var t := Time.get_ticks_msec() * 0.001 + ground.x * 0.017 + ground.y * 0.013
+	var pos := ground + Vector2(0, sin(t * 2.4) * 2.5)
+	draw_circle(ground + Vector2(0, 12), 8.0, Color(0, 0, 0, 0.18))
 	match String(it["kind"]):
 		"crystal":
-			var shard := PackedVector2Array([
-				pos + Vector2(0, -15), pos + Vector2(9, -4), pos + Vector2(7, 10),
-				pos + Vector2(0, 15), pos + Vector2(-7, 10), pos + Vector2(-9, -4),
-			])
-			draw_colored_polygon(shard, Color("#9be7f5"))
-			draw_line(pos + Vector2(0, -15), pos + Vector2(0, 15), Color("#3c8fa3"), 2.0)
+			var value := int(it.get("value", 1))
+			var base := Color("#49d7ff") if value == 1 else (Color("#b17aff") if value == 5 else Color("#ffc64c"))
+			var scale_factor := 1.0 if value == 1 else (1.15 if value == 5 else 1.3)
+			var width_factor := 0.8 + 0.2 * cos(t * 1.8)
+			_item_glow(pos, base, 18.0 * scale_factor)
+			var top := pos + Vector2(0, -15) * scale_factor
+			var bottom := pos + Vector2(0, 15) * scale_factor
+			var left := pos + Vector2(-9 * width_factor, -4) * scale_factor
+			var right := pos + Vector2(9 * width_factor, -4) * scale_factor
+			var low_left := pos + Vector2(-7 * width_factor, 9) * scale_factor
+			var low_right := pos + Vector2(7 * width_factor, 9) * scale_factor
+			var inner_left := pos + Vector2(-4 * width_factor, -4) * scale_factor
+			var inner_right := pos + Vector2(4 * width_factor, -4) * scale_factor
+			var inner_bottom := pos + Vector2(0, 8) * scale_factor
+			draw_colored_polygon(PackedVector2Array([top, left, low_left, bottom, low_right, right]), base.darkened(0.3))
+			draw_colored_polygon(PackedVector2Array([top, left, inner_left]), base.lightened(0.5))
+			draw_colored_polygon(PackedVector2Array([top, inner_left, inner_right]), base.lightened(0.8))
+			draw_colored_polygon(PackedVector2Array([top, inner_right, right]), base)
+			draw_colored_polygon(PackedVector2Array([left, inner_left, inner_bottom, low_left]), base.lightened(0.2))
+			draw_colored_polygon(PackedVector2Array([inner_left, inner_right, inner_bottom]), base.lightened(0.4))
+			draw_colored_polygon(PackedVector2Array([inner_right, right, low_right, inner_bottom]), base.darkened(0.42))
+			draw_colored_polygon(PackedVector2Array([low_left, inner_bottom, bottom]), base)
+			draw_colored_polygon(PackedVector2Array([inner_bottom, low_right, bottom]), base.darkened(0.55))
+			draw_line(top, inner_left, base.lightened(0.85), 1.0, true)
+			_item_spark(pos, t, base, 16.0 * scale_factor)
 		"sap":
-			draw_circle(pos + Vector2(0, 4), 14.0, Color(0, 0, 0, 0.3))
-			draw_circle(pos, 14.0, Color("#6bbf59"))
-			draw_circle(pos + Vector2(-4, -4), 4.0, Color(1, 1, 1, 0.6))
+			var pulse := 1.0 + 0.08 * pow(maxf(0.0, sin(t * 4.0)), 4.0)
+			_item_glow(pos, Color("#ff354f"), 21.0)
+			var heart := PackedVector2Array()
+			for i in range(48):
+				var a := TAU * float(i) / 48.0
+				var x := 16.0 * pow(sin(a), 3.0)
+				var y := -(13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a))
+				heart.append(pos + Vector2(x, y) * 0.85 * pulse)
+			draw_colored_polygon(heart, Color("#a90d30"))
+			var highlight := PackedVector2Array()
+			for p in heart:
+				highlight.append(pos + (p - pos) * 0.86 + Vector2(-0.6, -1.1))
+			draw_colored_polygon(highlight, Color("#ef354c"))
+			draw_arc(pos + Vector2(-6, -4) * pulse, 4.0 * pulse, PI, PI * 1.55, 12, Color("#ffd6dc"), 2.0, true)
 		"orb":
-			var diamond := PackedVector2Array([
-				pos + Vector2(0, -12), pos + Vector2(10, 0), pos + Vector2(0, 12), pos + Vector2(-10, 0),
-			])
-			draw_colored_polygon(diamond, Color("#7fb3e0"))
+			var blue := Color("#438dff")
+			_item_glow(pos, blue, 23.0)
+			draw_circle(pos, 11.0, Color("#153b91"), true, -1.0, true)
+			draw_circle(pos + Vector2(-1, -1), 9.0, Color("#337bdc"), true, -1.0, true)
+			draw_circle(pos + Vector2(-2, -2), 6.5, Color("#80d5ff"), true, -1.0, true)
+			draw_circle(pos + Vector2(-3, -3), 3.5, Color("#e8faff"), true, -1.0, true)
+			var ring := PackedVector2Array()
+			for i in range(33):
+				var a := TAU * float(i) / 32.0
+				ring.append(pos + Vector2(cos(a) * 16.0, sin(a) * 4.5).rotated(-0.6))
+			draw_polyline(ring, Color("#94cfff"), 1.0, true)
+			_item_spark(pos, t, blue.lightened(0.5), 17.0)
+			_item_spark(pos, t + PI, blue.lightened(0.5), 17.0)
+
+
+func _item_glow(pos: Vector2, tint: Color, radius: float) -> void:
+	for i in range(3):
+		var r := radius * (1.0 - float(i) * 0.22)
+		draw_circle(pos, r, Color(tint.r, tint.g, tint.b, 0.055 + float(i) * 0.025))
+
+
+func _item_spark(pos: Vector2, t: float, tint: Color, radius: float) -> void:
+	var p := pos + Vector2(cos(t), sin(t)) * radius
+	var alpha := 0.45 + 0.45 * sin(t * 3.0)
+	draw_circle(p, 1.3, Color(tint.r, tint.g, tint.b, alpha), true, -1.0, true)
 
 
 func _draw_enemy(e: Dictionary) -> void:
