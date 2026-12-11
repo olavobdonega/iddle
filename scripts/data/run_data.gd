@@ -36,6 +36,15 @@ const LEVEL_UPGRADES := [
 	{"id": "wisdom", "name": "Sabedoria", "desc": "Cada cristal dá 1 de XP a mais", "max": 1},
 ]
 
+# Poderes vendidos na loja: ataques extras que disparam sozinhos. Depois de comprados, sobem de nível
+# pelas escolhas de melhoria (cada nível aumenta dano e alcance).
+const POWER_MAX_LEVEL := 5
+const POWERS := [
+	{"id": "onda", "name": "Onda de choque", "cost": 50, "desc": "Pulso ao redor do explorador que atinge todas as criaturas perto"},
+	{"id": "lanca", "name": "Lança de cristal", "cost": 60, "desc": "Dispara contra a criatura mais próxima"},
+	{"id": "orbital", "name": "Lâminas orbitais", "cost": 70, "desc": "Lâminas giram em volta do explorador e cortam quem encostar"},
+]
+
 # Melhorias permanentes compradas com fragmentos entre as runs.
 const META_UPGRADES := [
 	{"id": "force", "name": "Força inicial", "desc": "+1 de Força em toda run"},

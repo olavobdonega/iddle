@@ -27,6 +27,17 @@ const SWORD_RANGE := 60.0              # comprimento da lâmina, da mão até a 
 const ENEMY_RADIUS := 18.0             # o golpe acerta se a lâmina tocar qualquer parte do corpo
 const SWORD_HALF_ARC := 1.05           # ~60° para cada lado
 const SWORD_IMPACT_PHASE := 0.5
+const ONDA_COOLDOWN := 3.0
+const ONDA_PULSE_TIME := 0.5
+const LANCA_COOLDOWN := 1.1
+const LANCA_RANGE := 320.0
+const PROJECTILE_SPEED := 460.0
+const PROJECTILE_LIFE := 1.4
+const PROJECTILE_HIT := 16.0
+const ORBITAL_RADIUS := 74.0
+const ORBITAL_SPEED := 2.6
+const ORBITAL_BLADE := 10.0
+const ORBITAL_HIT_COOLDOWN := 0.6
 const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, em segundos
 const SPAWN_RING_MIN := 700.0          # inimigos nascem num anel logo fora da tela, ao redor do explorador
 const SPAWN_RING_MAX := 950.0
@@ -74,6 +85,10 @@ var _swing_angle := 0.0
 var _reinforcement_spawned := false
 var _show_attack_debug := false
 var _hit_flash := 0.0
+var _power_timer := {}                  # id do poder -> segundos até o próximo disparo
+var _projectiles: Array[Dictionary] = []  # lança de cristal: {pos, vel, dmg, life}
+var _pulses: Array[Dictionary] = []     # anel da onda de choque: {pos, radius, t}
+var _orbit_angle := 0.0
 var _ready_to_play := false
 
 
@@ -115,6 +130,10 @@ func _build_floor(index: int) -> void:
 	_show_attack_debug = false
 	_hit_flash = 0.0
 	_sword_timer = 0.0
+	_power_timer.clear()
+	_projectiles.clear()
+	_pulses.clear()
+	_orbit_angle = 0.0
 
 	_items.clear()
 	for i in CRYSTAL_BASE_COUNT:
@@ -239,6 +258,7 @@ func _process(delta: float) -> void:
 
 	_move_player(delta)
 	_update_sword(delta)
+	_update_powers(delta)
 	_update_items(delta)
 	_update_spawns(delta)
 	_update_enemies(delta)
@@ -331,6 +351,127 @@ func _in_sword_area(pos: Vector2) -> bool:
 		return false
 	var margin := asin(minf(1.0, ENEMY_RADIUS / maxf(dist, ENEMY_RADIUS)))
 	return absf(angle_difference(_swing_angle, to_enemy.angle())) <= _half_arc() + margin
+
+
+func _update_powers(delta: float) -> void:
+	_orbit_angle += ORBITAL_SPEED * delta
+	var owned := GameState.owned_powers
+	var atk := GameState.player_atk()
+
+	if owned.has("onda"):
+		var lvl := int(owned["onda"])
+		_power_timer["onda"] = float(_power_timer.get("onda", 0.0)) - delta
+		if _power_timer["onda"] <= 0.0:
+			_power_timer["onda"] = ONDA_COOLDOWN
+			_fire_onda(lvl, atk)
+
+	if owned.has("lanca"):
+		var lvl := int(owned["lanca"])
+		_power_timer["lanca"] = float(_power_timer.get("lanca", 0.0)) - delta
+		if _power_timer["lanca"] <= 0.0:
+			_power_timer["lanca"] = LANCA_COOLDOWN if _fire_lanca(lvl, atk) else 0.1
+
+	_update_projectiles(delta)
+
+	if owned.has("orbital"):
+		_hit_orbitals(int(owned["orbital"]), atk, delta)
+
+	for i in range(_pulses.size() - 1, -1, -1):
+		_pulses[i]["t"] = float(_pulses[i]["t"]) + delta
+		if float(_pulses[i]["t"]) >= ONDA_PULSE_TIME:
+			_pulses.remove_at(i)
+
+
+# Dano de poder: mesma regra de defesa da espada, mas sem a espada.
+func _power_damage(e: Dictionary, dmg: float) -> void:
+	if not e["alive"]:
+		return
+	e["hp"] = float(e["hp"]) - maxf(1.0, dmg - float(e["data"]["def"]))
+	if float(e["hp"]) <= 0.0:
+		_kill(e)
+
+
+func _fire_onda(lvl: int, atk: float) -> void:
+	var radius := 110.0 + 20.0 * lvl
+	var dmg := atk * (0.8 + 0.2 * lvl)
+	_pulses.append({"pos": _player_pos, "radius": radius, "t": 0.0})
+	for e in _enemies:
+		if e["alive"] and (e["pos"] as Vector2).distance_to(_player_pos) <= radius + ENEMY_RADIUS:
+			_power_damage(e, dmg)
+
+
+# Dispara contra a criatura mais próxima. Devolve false se não há ninguém ao alcance.
+func _fire_lanca(lvl: int, atk: float) -> bool:
+	var target: Dictionary = {}
+	var best := LANCA_RANGE
+	for e in _enemies:
+		if not e["alive"]:
+			continue
+		var d := (e["pos"] as Vector2).distance_to(_player_pos)
+		if d <= best:
+			best = d
+			target = e
+	if target.is_empty():
+		return false
+	var dir := ((target["pos"] as Vector2) - _player_pos).normalized()
+	_projectiles.append({
+		"pos": _player_pos,
+		"vel": dir * PROJECTILE_SPEED,
+		"dmg": atk * (1.0 + 0.25 * lvl),
+		"life": PROJECTILE_LIFE,
+	})
+	return true
+
+
+func _update_projectiles(delta: float) -> void:
+	for i in range(_projectiles.size() - 1, -1, -1):
+		var p := _projectiles[i]
+		p["pos"] = (p["pos"] as Vector2) + (p["vel"] as Vector2) * delta
+		p["life"] = float(p["life"]) - delta
+		var hit := false
+		for e in _enemies:
+			if e["alive"] and (e["pos"] as Vector2).distance_to(p["pos"]) <= PROJECTILE_HIT + ENEMY_RADIUS:
+				_power_damage(e, float(p["dmg"]))
+				hit = true
+				break
+		if hit or float(p["life"]) <= 0.0:
+			_projectiles.remove_at(i)
+
+
+# Lâminas orbitais: quantidade e dano crescem com o nível. Cada criatura é cortada de novo só depois de um tempo.
+func _hit_orbitals(lvl: int, atk: float, delta: float) -> void:
+	var blades := 1 + lvl
+	var dmg := atk * (0.5 + 0.15 * lvl)
+	for e in _enemies:
+		e["orbit_cd"] = maxf(0.0, float(e.get("orbit_cd", 0.0)) - delta)
+	for i in blades:
+		var angle := _orbit_angle + TAU * float(i) / float(blades)
+		var blade := _player_pos + Vector2.from_angle(angle) * ORBITAL_RADIUS
+		for e in _enemies:
+			if not e["alive"] or float(e.get("orbit_cd", 0.0)) > 0.0:
+				continue
+			if (e["pos"] as Vector2).distance_to(blade) <= ORBITAL_BLADE + ENEMY_RADIUS:
+				e["orbit_cd"] = ORBITAL_HIT_COOLDOWN
+				_power_damage(e, dmg)
+
+
+func _draw_powers() -> void:
+	for pulse in _pulses:
+		var t := float(pulse["t"]) / ONDA_PULSE_TIME
+		var radius := float(pulse["radius"]) * (0.4 + 0.6 * t)
+		draw_arc(pulse["pos"], radius, 0.0, TAU, 48, Color(0.6, 0.9, 1.0, 1.0 - t), 4.0)
+	for p in _projectiles:
+		var pos: Vector2 = p["pos"]
+		draw_circle(pos, PROJECTILE_HIT * 0.6, Color(0.6, 0.9, 1.0, 0.35))
+		draw_circle(pos, 6.0, Color("#eaffff"))
+	var owned := GameState.owned_powers
+	if owned.has("orbital"):
+		var blades := 1 + int(owned["orbital"])
+		for i in blades:
+			var angle := _orbit_angle + TAU * float(i) / float(blades)
+			var blade := _player_pos + Vector2.from_angle(angle) * ORBITAL_RADIUS
+			draw_circle(blade, ORBITAL_BLADE, Color("#9be7f5"))
+			draw_circle(blade, ORBITAL_BLADE * 0.4, Color("#eaffff"))
 
 
 # A criatura morta sempre solta um cristal e, às vezes, um orbe, no lugar onde caiu.
@@ -473,6 +614,7 @@ func _draw() -> void:
 	for e in _enemies:
 		_draw_enemy(e)
 
+	_draw_powers()
 	_draw_player()
 	if _show_attack_debug:
 		_draw_attack_debug()

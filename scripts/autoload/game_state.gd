@@ -20,8 +20,9 @@ const REPAIR_COST := 25
 const REPAIR_HP := 30.0
 const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
-const XP_FIRST := 3
-const XP_STEP := 4          # cada nível pede 4 cristais a mais que o anterior
+# Cada nível pede sempre o mesmo XP. Assim, o número de melhorias cresce junto com a quantidade de cristais,
+# e os cristais crescem junto com a quantidade de inimigos.
+const XP_PER_LEVEL := 12
 const FRAGMENT_KILLS := 40  # criaturas derrotadas por fragmento ganho
 const META_BASE_COST := 2
 const START_ORBS_BONUS := 30
@@ -50,7 +51,7 @@ var biome_duration: float = RunData.BIOME_TIME
 var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
 var xp := 0
-var xp_need := XP_FIRST
+var xp_need := XP_PER_LEVEL
 var pending_levels := 0
 var run_force := 2
 var run_vit := 3
@@ -68,6 +69,7 @@ var regen := 0.0            # vida recuperada por segundo
 var xp_per_crystal := 1     # XP por cristal coletado
 var owned_abilities: Array[String] = []
 var upgrade_counts: Dictionary = {}  # quantas vezes cada melhoria de nível foi escolhida nesta run
+var owned_powers: Dictionary = {}    # id do poder -> nível atual (1 a POWER_MAX_LEVEL)
 
 var _save_timer := 0.0
 var _emit_timer := 0.0
@@ -120,7 +122,7 @@ func start_run(playtest := false) -> void:
 	biome_time_left = biome_duration
 	level = 1
 	xp = 0
-	xp_need = XP_FIRST
+	xp_need = XP_PER_LEVEL
 	pending_levels = 0
 	harvest_bonus = 0
 	lifesteal = 0.0
@@ -134,6 +136,7 @@ func start_run(playtest := false) -> void:
 	xp_per_crystal = 1
 	owned_abilities.clear()
 	upgrade_counts.clear()
+	owned_powers.clear()
 	run_force = 2 + int(meta["force"])
 	run_vit = 3 + int(meta["vitality"])
 	run_agi = 1 + int(meta["agility"])
@@ -238,7 +241,6 @@ func _add_xp(amount: int) -> void:
 	xp += amount
 	while xp >= xp_need:
 		xp -= xp_need
-		xp_need += XP_STEP
 		level += 1
 		pending_levels += 1
 		message.emit("Nível %d! Escolha uma melhoria." % level)
@@ -251,12 +253,28 @@ func _offer_upgrades() -> void:
 	# Melhorias que já atingiram o limite de escolhas saem do sorteio.
 	var pool: Array = RunData.LEVEL_UPGRADES.filter(func(u: Dictionary) -> bool:
 		return int(upgrade_counts.get(u["id"], 0)) < int(u.get("max", 999)))
+	pool.append_array(_power_upgrade_options())
 	pool.shuffle()
 	level_offer.emit(pool.slice(0, 3))
 
 
 func pick_upgrade(id: String) -> void:
-	upgrade_counts[id] = int(upgrade_counts.get(id, 0)) + 1
+	if id.begins_with("power:"):
+		var power_id := id.trim_prefix("power:")
+		owned_powers[power_id] = int(owned_powers.get(power_id, 0)) + 1
+	else:
+		upgrade_counts[id] = int(upgrade_counts.get(id, 0)) + 1
+		_apply_upgrade(id)
+	pending_levels -= 1
+	if pending_levels > 0:
+		_offer_upgrades()
+	else:
+		paused = false
+		level_offer_closed.emit()
+	changed.emit()
+
+
+func _apply_upgrade(id: String) -> void:
 	match id:
 		"force":
 			run_force += 1
@@ -283,13 +301,24 @@ func pick_upgrade(id: String) -> void:
 			regen += 0.5
 		"wisdom":
 			xp_per_crystal += 1
-	pending_levels -= 1
-	if pending_levels > 0:
-		_offer_upgrades()
-	else:
-		paused = false
-		level_offer_closed.emit()
-	changed.emit()
+
+
+# Poderes já comprados aparecem nas escolhas de nível, até o nível máximo.
+func _power_upgrade_options() -> Array:
+	var options: Array = []
+	for power in RunData.POWERS:
+		var id: String = power["id"]
+		if not owned_powers.has(id):
+			continue
+		var level := int(owned_powers[id])
+		if level >= RunData.POWER_MAX_LEVEL:
+			continue
+		options.append({
+			"id": "power:" + id,
+			"name": "%s: nível %d" % [power["name"], level + 1],
+			"desc": "Aumenta dano e alcance de %s" % String(power["name"]).to_lower(),
+		})
+	return options
 
 
 # ---------- Loja de habilidades ----------
@@ -316,6 +345,29 @@ func buy_ability(id: String) -> bool:
 	message.emit("%s adquirido!" % data["name"])
 	changed.emit()
 	return true
+
+
+# Compra um poder novo com orbes. Poderes já comprados sobem de nível nas escolhas de melhoria.
+func buy_power(id: String) -> bool:
+	var data := _find_power(id)
+	if data.is_empty() or owned_powers.has(id):
+		return false
+	var cost := int(data["cost"])
+	if orbs < cost:
+		message.emit("Orbes insuficientes para %s." % data["name"])
+		return false
+	orbs -= cost
+	owned_powers[id] = 1
+	message.emit("%s adquirido!" % data["name"])
+	changed.emit()
+	return true
+
+
+func _find_power(id: String) -> Dictionary:
+	for power in RunData.POWERS:
+		if power["id"] == id:
+			return power
+	return {}
 
 
 func _find_ability(id: String) -> Dictionary:

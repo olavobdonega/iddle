@@ -305,6 +305,16 @@ func _show_workshop() -> void:
 		b.disabled = owned or GameState.orbs < int(ability["cost"])
 		b.pressed.connect(_on_buy_ability.bind(id))
 
+	_add_label(col, "Poderes", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	for power in RunData.POWERS:
+		var id: String = power["id"]
+		var level := int(GameState.owned_powers.get(id, 0))
+		var text := "%s — %s\n%s" % [power["name"], power["desc"],
+			"adquirido, nível %d de %d" % [level, RunData.POWER_MAX_LEVEL] if level > 0 else "%d orbes" % int(power["cost"])]
+		var pb := _add_button(col, text)
+		pb.disabled = level > 0 or GameState.orbs < int(power["cost"])
+		pb.pressed.connect(_on_buy_power.bind(id))
+
 	_add_label(col, "Suprimentos", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	var repair := _add_button(col, "Reparar +%d de vida  —  %d orbes" % [int(GameState.REPAIR_HP), GameState.REPAIR_COST])
 	repair.disabled = GameState.orbs < GameState.REPAIR_COST
@@ -318,6 +328,11 @@ func _show_workshop() -> void:
 
 func _on_buy_ability(id: String) -> void:
 	GameState.buy_ability(id)
+	_show_workshop()
+
+
+func _on_buy_power(id: String) -> void:
+	GameState.buy_power(id)
 	_show_workshop()
 
 
