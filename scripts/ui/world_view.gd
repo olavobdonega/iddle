@@ -8,8 +8,7 @@ extends Control
 
 const WORLD_SIZE := Vector2(2400.0, 2400.0)
 const SPAWN_POINT := Vector2(1200.0, 1200.0)
-const PLAYER_SIZE := 64.0
-const PLAYER_SPRITE_OFFSET := Vector2(-32.0, -58.0)
+const WARRIOR_SPRITE := preload("res://scripts/ui/warrior_sprite.gd")
 const SWORD_PIVOT_OFFSET := Vector2(0.0, -15.0)
 const REINFORCEMENT_CHANCE := 0.25
 const PLAYER_SPEED := 200.0
@@ -22,6 +21,7 @@ const ENEMY_SPEED_RANGE := 50.0
 const FRONT_DOT := 0.5                 # cos(60°): golpes dentro desse cone são aparados pela espada
 const SWORD_RANGE := 72.0
 const SWORD_HALF_ARC := 1.05           # ~60° para cada lado
+const SWORD_IMPACT_PHASE := 0.5
 const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, em segundos
 const SPAWN_MIN_DIST := 600.0
 const EDGE_MARGIN := 80.0
@@ -38,7 +38,8 @@ const ENEMIES_END := 28
 const SPAWN_INTERVAL_START := 4.0
 const SPAWN_INTERVAL_END := 1.2
 
-var _player_tex: Texture2D
+var _warrior := WARRIOR_SPRITE.new()
+var _step_phase := 0.0
 var _crystal_tex: Texture2D
 var _player_pos := SPAWN_POINT
 var _facing_dir := Vector2.RIGHT
@@ -67,7 +68,6 @@ var _ready_to_play := false
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	_player_tex = load("res://assets/sprites/explorer.svg")
 	_crystal_tex = load("res://assets/sprites/scrap.svg")
 	GameState.floor_changed.connect(_build_floor)
 	_build_floor(0)
@@ -95,6 +95,7 @@ func _build_floor(index: int) -> void:
 	_rng.randomize()
 
 	_player_pos = SPAWN_POINT
+	_step_phase = 0.0
 	_facing_dir = Vector2.RIGHT
 	_drag_active = false
 	_swing_t = -1.0
@@ -232,15 +233,20 @@ func _process(delta: float) -> void:
 
 func _move_player(delta: float) -> void:
 	if not _drag_active:
+		_step_phase = 0.0
 		return
 	var offset := _knob - _anchor
 	var length := minf(offset.length(), JOY_RADIUS)
 	if length < 6.0:
+		_step_phase = 0.0
 		return
 	var dir := offset.normalized()
 	var strength := length / JOY_RADIUS
 	var speed := PLAYER_SPEED * (1.0 + GameState.speed_bonus)
-	_player_pos = _clamp_world(_player_pos + dir * strength * speed * delta)
+	var next_pos := _clamp_world(_player_pos + dir * strength * speed * delta)
+	var distance := _player_pos.distance_to(next_pos)
+	_step_phase = fposmod(_step_phase + distance * 0.21, TAU) if distance > 0.0 else 0.0
+	_player_pos = next_pos
 	_facing_dir = dir
 
 
@@ -260,7 +266,10 @@ func _sword_pivot() -> Vector2:
 # A espada golpeia automaticamente na direção em que o explorador está virado.
 func _update_sword(delta: float) -> void:
 	if _swing_t >= 0.0:
+		var previous_phase := _swing_t
 		_swing_t += delta / _swing_duration
+		if previous_phase < SWORD_IMPACT_PHASE and _swing_t >= SWORD_IMPACT_PHASE:
+			_strike()
 		if _swing_t >= 1.0:
 			_swing_t = -1.0
 
@@ -270,7 +279,6 @@ func _update_sword(delta: float) -> void:
 		_swing_duration = minf(SWORD_SWING_MAX, _sword_timer * 0.5)
 		_swing_angle = _facing_dir.angle()
 		_swing_t = 0.0
-		_strike()
 
 
 func _strike() -> void:
@@ -406,7 +414,6 @@ func _draw() -> void:
 		_draw_enemy(e)
 
 	_draw_player()
-	_draw_sword()
 	if _show_attack_debug:
 		_draw_attack_debug()
 
@@ -450,34 +457,32 @@ func _draw_enemy(e: Dictionary) -> void:
 
 
 func _draw_player() -> void:
-	if not _player_tex:
-		return
 	draw_circle(_player_pos, 18.0, Color(0, 0, 0, 0.3))
-	var width := -PLAYER_SIZE if _facing_dir.x < 0.0 else PLAYER_SIZE
-	var rect := Rect2(_player_pos + PLAYER_SPRITE_OFFSET, Vector2(width, PLAYER_SIZE))
+	var attacking := _swing_t >= 0.0
+	var facing := _swing_angle if attacking else _facing_dir.angle()
+	var swing_angle := _swing_angle - _half_arc() + _swing_t * _half_arc() * 2.0
+	var body_offset := Vector2(0.0, -absf(sin(_step_phase)) * 3.0)
+	if attacking:
+		var lunge := sin(_swing_t * PI) * 5.0
+		body_offset += Vector2.from_angle(facing) * lunge
+		_draw_sword_trail(swing_angle)
 	var tint := Color(1, 0.45, 0.45, 1) if _hit_flash > 0.0 else Color.WHITE
-	draw_texture_rect(_player_tex, rect, false, tint)
+	var feet := _player_pos - _camera + body_offset
+	_warrior.draw(self, feet, facing, swing_angle, _swing_t, _reach() / SWORD_RANGE, tint)
+	draw_set_transform(-_camera)
 
 
-func _draw_sword() -> void:
-	if _swing_t < 0.0:
+func _draw_sword_trail(current: float) -> void:
+	if _swing_t <= 0.0:
 		return
 	var pivot := _sword_pivot()
 	var start := _swing_angle - _half_arc()
-	var current := start + _swing_t * _half_arc() * 2.0
-	var reach := _reach()
-	if _swing_t > 0.0:
-		var trail := PackedVector2Array([pivot])
-		var steps := 32
-		for i in steps + 1:
-			var angle := lerpf(start, current, float(i) / steps)
-			trail.append(pivot + Vector2.from_angle(angle) * reach)
-		draw_colored_polygon(trail, Color(1, 1, 1, 0.18))
-
-	var dir := Vector2.from_angle(current)
-	var hand := pivot + dir * 11.0
-	draw_line(hand, pivot + dir * reach, Color("#dfe6f0"), 6.0)
-	draw_circle(hand, 5.0, Color("#8e5ea2"))
+	var trail := PackedVector2Array([pivot])
+	const STEPS := 32
+	for i in STEPS + 1:
+		var angle := lerpf(start, current, float(i) / STEPS)
+		trail.append(pivot + Vector2.from_angle(angle) * _reach())
+	draw_colored_polygon(trail, Color(1, 1, 1, 0.14))
 
 
 func _draw_attack_debug() -> void:
