@@ -12,6 +12,8 @@ const WARRIOR_SPRITE := preload("res://scripts/ui/warrior_sprite.gd")
 const REINFORCEMENT_CHANCE := 0.25
 const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
+const STEP_RATE := TAU / 64.0          # fase da passada por pixel andado: dois passos a cada 64 px
+const STRIDE_BLEND := 10.0             # rapidez para entrar e sair da animação de caminhada
 const PICKUP_BASE := 34.0
 const CONTACT_RANGE := 44.0
 const ENEMY_ATTACK_COOLDOWN := 1.0
@@ -46,6 +48,8 @@ const SPAWN_BATCH_END := 3
 
 var _warrior := WARRIOR_SPRITE.new()
 var _step_phase := 0.0
+var _stride := 0.0                      # 0 parado, 1 andando (suavizado)
+var _anim_time := 0.0
 var _crystal_tex: Texture2D
 var _player_pos := SPAWN_POINT
 var _facing_dir := Vector2.RIGHT
@@ -102,6 +106,7 @@ func _build_floor(index: int) -> void:
 
 	_player_pos = SPAWN_POINT
 	_step_phase = 0.0
+	_stride = 0.0
 	_facing_dir = Vector2.RIGHT
 	_drag_active = false
 	_swing_t = -1.0
@@ -235,27 +240,29 @@ func _process(delta: float) -> void:
 	_update_spawns(delta)
 	_update_enemies(delta)
 	_hit_flash = maxf(0.0, _hit_flash - delta)
+	_anim_time += delta
 	_update_camera()
 	queue_redraw()
 
 
 func _move_player(delta: float) -> void:
-	if not _drag_active:
-		_step_phase = 0.0
-		return
+	var moving := 0.0
 	var offset := _knob - _anchor
 	var length := minf(offset.length(), JOY_RADIUS)
-	if length < 6.0:
+	if _drag_active and length >= 6.0:
+		var dir := offset.normalized()
+		var strength := length / JOY_RADIUS
+		var speed := PLAYER_SPEED * (1.0 + GameState.speed_bonus)
+		var next_pos := _clamp_world(_player_pos + dir * strength * speed * delta)
+		var distance := _player_pos.distance_to(next_pos)
+		_step_phase = fposmod(_step_phase + distance * STEP_RATE, TAU)
+		_player_pos = next_pos
+		_facing_dir = dir
+		moving = 1.0 if distance > 0.0 else 0.0
+	elif _stride < 0.05:
 		_step_phase = 0.0
-		return
-	var dir := offset.normalized()
-	var strength := length / JOY_RADIUS
-	var speed := PLAYER_SPEED * (1.0 + GameState.speed_bonus)
-	var next_pos := _clamp_world(_player_pos + dir * strength * speed * delta)
-	var distance := _player_pos.distance_to(next_pos)
-	_step_phase = fposmod(_step_phase + distance * 0.21, TAU) if distance > 0.0 else 0.0
-	_player_pos = next_pos
-	_facing_dir = dir
+	# Ao parar, a passada termina suavemente em vez de congelar no meio.
+	_stride = move_toward(_stride, moving, STRIDE_BLEND * delta)
 
 
 # Alcance e abertura da espada, já somados às melhorias escolhidas na run.
@@ -272,17 +279,15 @@ func _facing_angle() -> float:
 	return _swing_angle if _swing_t >= 0.0 else _facing_dir.angle()
 
 
-# Balanço do corpo ao andar e avanço durante o golpe. Usado no desenho e no pivô da espada.
-func _body_offset() -> Vector2:
-	var offset := Vector2(0.0, -absf(sin(_step_phase)) * 3.0)
-	if _swing_t >= 0.0:
-		offset += Vector2.from_angle(_swing_angle) * sin(_swing_t * PI) * 5.0
-	return offset
+# Estado da animação do guerreiro (passada, caminhada, golpe e respiração).
+func _anim() -> Dictionary:
+	return _warrior.make_anim(_step_phase, _stride, _swing_t, _anim_time)
 
 
 # A espada gira em torno da mão do explorador: rastro, lâmina e área de acerto partem do mesmo ponto.
+# A mão acompanha a animação do tronco, então o acerto segue o que aparece na tela.
 func _sword_pivot() -> Vector2:
-	return _player_pos + _body_offset() + _warrior.grip_offset(_facing_angle())
+	return _player_pos + _warrior.grip_offset(_facing_angle(), _anim())
 
 
 # A espada golpeia automaticamente na direção em que o explorador está virado.
@@ -513,8 +518,8 @@ func _draw_player() -> void:
 	if _swing_t >= 0.0:
 		_draw_sword_trail(swing_angle)
 	var tint := Color(1, 0.45, 0.45, 1) if _hit_flash > 0.0 else Color.WHITE
-	var feet := _player_pos - _camera + _body_offset()
-	_warrior.draw(self, feet, _facing_angle(), swing_angle, _swing_t, _reach(), tint)
+	var feet := _player_pos - _camera
+	_warrior.draw(self, feet, _facing_angle(), swing_angle, _anim(), _reach(), tint)
 	draw_set_transform(-_camera)
 
 
