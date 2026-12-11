@@ -10,6 +10,7 @@ const WORLD_SIZE := Vector2(2400.0, 2400.0)
 const SPAWN_POINT := Vector2(1200.0, 1200.0)
 const WARRIOR_SPRITE := preload("res://scripts/ui/warrior_sprite.gd")
 const CRAWLER_SPRITE := preload("res://scripts/ui/crawler_sprite.gd")
+const POWER_SYSTEM := preload("res://scripts/ui/power_system.gd")
 const REINFORCEMENT_CHANCE := 0.25
 const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
@@ -38,21 +39,6 @@ const SPAWN_ANGLE_JITTER := 0.25       # variação aleatória do ângulo de nas
 const FRONT_DOT := 0.5                 # cos(60°): golpes dentro desse cone são aparados pela espada
 const ENEMY_RADIUS := 18.0             # o golpe acerta se a lâmina tocar qualquer parte do corpo
 const SWORD_IMPACT_PHASE := 0.5
-const ONDA_COOLDOWN := 3.0
-const ONDA_PULSE_TIME := 0.5
-const LANCA_COOLDOWN := 1.1
-const LANCA_RANGE := 320.0
-const PROJECTILE_SPEED := 460.0
-const PROJECTILE_LIFE := 1.4
-const PROJECTILE_HIT := 16.0
-const ORBITAL_RADIUS := 74.0
-const ORBITAL_SPEED := 2.6
-const ORBITAL_BLADE := 10.0
-const ORBITAL_HIT_COOLDOWN := 0.6
-const RAIO_COOLDOWN := 2.0
-const RAIO_RANGE := 300.0              # alcance do primeiro alvo
-const RAIO_JUMP := 140.0               # distância máxima de cada salto entre criaturas
-const RAIO_FLASH := 0.18               # tempo que o raio fica visível
 const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, em segundos
 const SPAWN_RING_MIN := 700.0          # inimigos nascem num anel logo fora da tela, ao redor do explorador
 const SPAWN_RING_MAX := 950.0
@@ -105,17 +91,14 @@ var _reinforcement_spawned := false
 var _show_attack_debug := false
 var _hit_flash := 0.0
 var _hurt_grace := 0.0
-var _power_timer := {}                  # id do poder -> segundos até o próximo disparo
-var _projectiles: Array[Dictionary] = []  # lança de cristal: {pos, vel, dmg, life}
-var _pulses: Array[Dictionary] = []     # anel da onda de choque: {pos, radius, t}
-var _bolts: Array[Dictionary] = []      # raio em cadeia: {points, t}
-var _orbit_angle := 0.0
+var _powers := POWER_SYSTEM.new()       # poderes automáticos da run (scripts/ui/power_system.gd)
 var _ready_to_play := false
 
 
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_powers.setup(self)
 	GameState.floor_changed.connect(_build_floor)
 	_build_floor(0)
 	_ready_to_play = true
@@ -151,11 +134,7 @@ func _build_floor(index: int) -> void:
 	_show_attack_debug = false
 	_hit_flash = 0.0
 	_sword_timer = 0.0
-	_power_timer.clear()
-	_projectiles.clear()
-	_pulses.clear()
-	_bolts.clear()
-	_orbit_angle = 0.0
+	_powers.reset()
 
 	_items.clear()
 	for i in CRYSTAL_BASE_COUNT:
@@ -199,6 +178,10 @@ func _spawn_enemy() -> void:
 		"kb": Vector2.ZERO,
 		"flank": _rng.randf_range(-FLANK_MAX, FLANK_MAX),
 		"flash": 0.0,
+		# Estados aplicados pelos poderes (scripts/ui/power_system.gd).
+		"freeze": 0.0, "slow": 0.0, "slow_mul": 0.0, "stun": 0.0,
+		"infect": 0.0, "inf_dps": 0.0, "inf_cd": 0.0,
+		"zone_cd": 0.0, "laser_cd": 0.0, "orbit_cd": 0.0, "src": "",
 		"color": Color("#8796ad") if data == reinforcement else Color(Palette.CREATURE_COLORS[GameState.floor_index]),
 		"alive": true,
 	})
@@ -381,6 +364,7 @@ func _strike() -> void:
 			var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
 			e["hp"] = float(e["hp"]) - dmg
 			e["flash"] = HIT_FLASH_TIME
+			e["src"] = ""
 			e["kb"] = ((e["pos"] as Vector2) - _player_pos).normalized() * ENEMY_KNOCKBACK
 			if float(e["hp"]) <= 0.0:
 				_kill(e)
@@ -402,186 +386,26 @@ func _in_sword_area(pos: Vector2) -> bool:
 
 
 func _update_powers(delta: float) -> void:
-	_orbit_angle += ORBITAL_SPEED * delta
-	var owned := GameState.owned_powers
-	var atk := GameState.player_atk()
-
-	if owned.has("onda"):
-		var lvl := int(owned["onda"])
-		_power_timer["onda"] = float(_power_timer.get("onda", 0.0)) - delta
-		if _power_timer["onda"] <= 0.0:
-			_power_timer["onda"] = ONDA_COOLDOWN
-			_fire_onda(lvl, atk)
-
-	if owned.has("lanca"):
-		var lvl := int(owned["lanca"])
-		_power_timer["lanca"] = float(_power_timer.get("lanca", 0.0)) - delta
-		if _power_timer["lanca"] <= 0.0:
-			_power_timer["lanca"] = LANCA_COOLDOWN if _fire_lanca(lvl, atk) else 0.1
-
-	_update_projectiles(delta)
-
-	if owned.has("orbital"):
-		_hit_orbitals(int(owned["orbital"]), atk, delta)
-
-	if owned.has("raio"):
-		_power_timer["raio"] = float(_power_timer.get("raio", 0.0)) - delta
-		if _power_timer["raio"] <= 0.0:
-			_power_timer["raio"] = RAIO_COOLDOWN if _fire_raio(int(owned["raio"]), atk) else 0.2
-
-	for i in range(_bolts.size() - 1, -1, -1):
-		_bolts[i]["t"] = float(_bolts[i]["t"]) - delta
-		if float(_bolts[i]["t"]) <= 0.0:
-			_bolts.remove_at(i)
-
-	for i in range(_pulses.size() - 1, -1, -1):
-		_pulses[i]["t"] = float(_pulses[i]["t"]) + delta
-		if float(_pulses[i]["t"]) >= ONDA_PULSE_TIME:
-			_pulses.remove_at(i)
+	_powers.update(delta)
 
 
-# Dano de poder: mesma regra de defesa da espada, mas sem a espada.
-func _power_damage(e: Dictionary, dmg: float) -> void:
+# Dano de poder: desconta a defesa e causa no mínimo 1, exceto o dano contínuo ("raw"), que vai direto.
+# "src" guarda a origem do último dano para as transformações do nível 8 (veneno, gelo...).
+func _power_damage(e: Dictionary, dmg: float, raw := false, src := "") -> void:
 	if not e["alive"]:
 		return
-	e["hp"] = float(e["hp"]) - maxf(1.0, dmg - float(e["data"]["def"]))
-	e["flash"] = HIT_FLASH_TIME
+	e["hp"] = float(e["hp"]) - (dmg if raw else maxf(1.0, dmg - float(e["data"]["def"])))
+	e["src"] = src
+	if not raw:
+		e["flash"] = HIT_FLASH_TIME
 	if float(e["hp"]) <= 0.0:
 		_kill(e)
-
-
-func _fire_onda(lvl: int, atk: float) -> void:
-	var radius := 110.0 + 20.0 * lvl
-	var dmg := atk * (0.8 + 0.2 * lvl)
-	_pulses.append({"pos": _player_pos, "radius": radius, "t": 0.0})
-	for e in _enemies:
-		if e["alive"] and (e["pos"] as Vector2).distance_to(_player_pos) <= radius + ENEMY_RADIUS:
-			_power_damage(e, dmg)
-
-
-# Dispara contra a criatura mais próxima. Devolve false se não há ninguém ao alcance.
-func _fire_lanca(lvl: int, atk: float) -> bool:
-	var target: Dictionary = {}
-	var best := LANCA_RANGE
-	for e in _enemies:
-		if not e["alive"]:
-			continue
-		var d := (e["pos"] as Vector2).distance_to(_player_pos)
-		if d <= best:
-			best = d
-			target = e
-	if target.is_empty():
-		return false
-	var dir := ((target["pos"] as Vector2) - _player_pos).normalized()
-	_projectiles.append({
-		"pos": _player_pos,
-		"vel": dir * PROJECTILE_SPEED,
-		"dmg": atk * (1.0 + 0.25 * lvl),
-		"life": PROJECTILE_LIFE,
-	})
-	return true
-
-
-func _update_projectiles(delta: float) -> void:
-	for i in range(_projectiles.size() - 1, -1, -1):
-		var p := _projectiles[i]
-		p["pos"] = (p["pos"] as Vector2) + (p["vel"] as Vector2) * delta
-		p["life"] = float(p["life"]) - delta
-		var hit := false
-		for e in _enemies:
-			if e["alive"] and (e["pos"] as Vector2).distance_to(p["pos"]) <= PROJECTILE_HIT + ENEMY_RADIUS:
-				_power_damage(e, float(p["dmg"]))
-				hit = true
-				break
-		if hit or float(p["life"]) <= 0.0:
-			_projectiles.remove_at(i)
-
-
-# Raio em cadeia: acerta a criatura mais próxima e salta para as vizinhas (mais saltos a cada nível).
-# Devolve false se não há ninguém ao alcance.
-func _fire_raio(lvl: int, atk: float) -> bool:
-	var dmg := atk * (0.7 + 0.15 * lvl)
-	var points := PackedVector2Array([_player_pos])
-	var hit: Array[Dictionary] = []
-	var from := _player_pos
-	var reach := RAIO_RANGE
-	for jump in 2 + lvl:
-		var target: Dictionary = {}
-		var best := reach
-		for e in _enemies:
-			if not e["alive"] or hit.has(e):
-				continue
-			var d := (e["pos"] as Vector2).distance_to(from)
-			if d <= best:
-				best = d
-				target = e
-		if target.is_empty():
-			break
-		hit.append(target)
-		from = target["pos"]
-		points.append(from)
-		reach = RAIO_JUMP
-	if hit.is_empty():
-		return false
-	for e in hit:
-		_power_damage(e, dmg)
-	_bolts.append({"points": points, "t": RAIO_FLASH})
-	return true
-
-
-# Lâminas orbitais: quantidade e dano crescem com o nível. Cada criatura é cortada de novo só depois de um tempo.
-func _hit_orbitals(lvl: int, atk: float, delta: float) -> void:
-	var blades := 1 + lvl
-	var dmg := atk * (0.5 + 0.15 * lvl)
-	for e in _enemies:
-		e["orbit_cd"] = maxf(0.0, float(e.get("orbit_cd", 0.0)) - delta)
-	for i in blades:
-		var angle := _orbit_angle + TAU * float(i) / float(blades)
-		var blade := _player_pos + Vector2.from_angle(angle) * ORBITAL_RADIUS
-		for e in _enemies:
-			if not e["alive"] or float(e.get("orbit_cd", 0.0)) > 0.0:
-				continue
-			if (e["pos"] as Vector2).distance_to(blade) <= ORBITAL_BLADE + ENEMY_RADIUS:
-				e["orbit_cd"] = ORBITAL_HIT_COOLDOWN
-				_power_damage(e, dmg)
-
-
-func _draw_powers() -> void:
-	for pulse in _pulses:
-		var t := float(pulse["t"]) / ONDA_PULSE_TIME
-		var radius := float(pulse["radius"]) * (0.4 + 0.6 * t)
-		draw_arc(pulse["pos"], radius, 0.0, TAU, 48, Color(0.6, 0.9, 1.0, 1.0 - t), 4.0)
-	for p in _projectiles:
-		var pos: Vector2 = p["pos"]
-		draw_circle(pos, PROJECTILE_HIT * 0.6, Color(0.6, 0.9, 1.0, 0.35))
-		draw_circle(pos, 6.0, Color("#eaffff"))
-	for bolt in _bolts:
-		var pts: PackedVector2Array = bolt["points"]
-		var alpha := float(bolt["t"]) / RAIO_FLASH
-		for i in pts.size() - 1:
-			# Segmento em zigue-zague entre dois alvos.
-			var a := pts[i]
-			var b := pts[i + 1]
-			var normal := (b - a).orthogonal().normalized()
-			var zig := PackedVector2Array([a])
-			for k in range(1, 4):
-				zig.append(a.lerp(b, k / 4.0) + normal * _rng.randf_range(-10.0, 10.0))
-			zig.append(b)
-			draw_polyline(zig, Color(0.75, 0.85, 1.0, alpha * 0.5), 7.0)
-			draw_polyline(zig, Color(1, 1, 1, alpha), 2.5)
-	var owned := GameState.owned_powers
-	if owned.has("orbital"):
-		var blades := 1 + int(owned["orbital"])
-		for i in blades:
-			var angle := _orbit_angle + TAU * float(i) / float(blades)
-			var blade := _player_pos + Vector2.from_angle(angle) * ORBITAL_RADIUS
-			draw_circle(blade, ORBITAL_BLADE, Color("#9be7f5"))
-			draw_circle(blade, ORBITAL_BLADE * 0.4, Color("#eaffff"))
 
 
 # A criatura morta sempre solta um cristal e, às vezes, um orbe, no lugar onde caiu.
 func _kill(e: Dictionary) -> void:
 	e["alive"] = false
+	_powers.on_kill(e)
 	_corpses.append({"pos": e["pos"], "facing": e["facing"], "step": e["step"],
 		"scale": float(e["data"].get("scale", 1.0)), "armored": e["armored"], "t": DEATH_TIME})
 	GameState.enemy_killed(e["data"])
@@ -655,9 +479,24 @@ func _update_enemies(delta: float) -> void:
 		var pos: Vector2 = e["pos"]
 		var to_player := _player_pos - pos
 		var dist := to_player.length()
-		e["cd"] = maxf(0.0, float(e["cd"]) - delta)
-
 		e["flash"] = maxf(0.0, float(e["flash"]) - delta)
+
+		# Congelado: não anda nem ataca.
+		if float(e["freeze"]) > 0.0:
+			e["freeze"] = maxf(0.0, float(e["freeze"]) - delta)
+			continue
+		# Lentidão (distorção temporal) reduz movimento, ataque e recarga na mesma proporção.
+		var slow_f := 1.0
+		if float(e["slow"]) > 0.0:
+			e["slow"] = float(e["slow"]) - delta
+			slow_f = 1.0 - clampf(float(e["slow_mul"]), 0.0, 0.7)
+		var dt := delta * slow_f
+		# Atordoada (erupção de cristais): ataque interrompido, mas continua andando.
+		var stunned := float(e["stun"]) > 0.0
+		if stunned:
+			e["stun"] = maxf(0.0, float(e["stun"]) - delta)
+			e["swing"] = -1.0
+		e["cd"] = maxf(0.0, float(e["cd"]) - dt)
 
 		# Direção da caminhada: reto para o explorador de longe; de perto, cada rastejante abre pelo
 		# seu flanco e chega pelos lados. A velocidade é sempre a mesma, só a direção muda.
@@ -673,7 +512,7 @@ func _update_enemies(delta: float) -> void:
 
 		var move := 0.0
 		if dist > ENEMY_MIN_GAP:
-			move = minf(float(e["speed"]) * delta, dist - ENEMY_MIN_GAP)
+			move = minf(float(e["speed"]) * dt, dist - ENEMY_MIN_GAP)
 		pos += heading * move + kb * delta
 		var gap := pos - _player_pos
 		if gap.length() < ENEMY_MIN_GAP:
@@ -690,12 +529,12 @@ func _update_enemies(delta: float) -> void:
 		# O ataque começa ao encostar e só acerta no quadro de impacto da animação.
 		var swing := float(e["swing"])
 		if swing >= 0.0:
-			var next := swing + delta / ENEMY_SWING_TIME
+			var next := swing + dt / ENEMY_SWING_TIME
 			var impact := _crawler.impact_phase()
 			if swing < impact and next >= impact and dist <= CONTACT_RANGE + ENEMY_SWING_REACH:
 				_enemy_attack(e)
 			e["swing"] = next if next < 1.0 else -1.0
-		elif dist <= CONTACT_RANGE and float(e["cd"]) <= 0.0:
+		elif not stunned and dist <= CONTACT_RANGE and float(e["cd"]) <= 0.0:
 			e["swing"] = 0.0
 			e["cd"] = ENEMY_ATTACK_COOLDOWN
 
@@ -743,6 +582,9 @@ func _enemy_attack(e: Dictionary) -> void:
 		return  # aparado pela espada
 	if _hurt_grace > 0.0:
 		return  # ainda se recuperando do último golpe
+	if _powers.absorb_hit():
+		_hurt_grace = HURT_GRACE * 0.5  # o escudo gasta uma carga por golpe, não por criatura ao mesmo tempo
+		return
 	_hurt_grace = HURT_GRACE
 	var dmg := maxf(1.0, float(e["atk"]) - GameState.player_def())
 	_hit_flash = 0.2
@@ -774,11 +616,13 @@ func _draw() -> void:
 		var tint := Color(0.8, 0.88, 1.0, fade) if c["armored"] else Color(1, 1, 1, fade)
 		_crawler.draw(self, c["pos"], float(c["facing"]), float(c["step"]), -1.0, tint,
 			float(c["scale"]) * lerpf(0.7, 1.0, fade))
+	_powers.draw_ground(self)
 	for e in _enemies:
 		_draw_enemy(e)
 
-	_draw_powers()
+	_powers.draw_air(self)
 	_draw_player()
+	_powers.draw_over(self)
 	if _show_attack_debug:
 		_draw_attack_debug()
 
@@ -819,6 +663,12 @@ func _draw_enemy(e: Dictionary) -> void:
 	if e["data"].get("sprite", "") == "crawler":
 		var scale := float(e["data"].get("scale", 1.0))
 		var tint := Color(0.8, 0.88, 1.0) if e["armored"] else Color.WHITE
+		if float(e["freeze"]) > 0.0:
+			tint = Color(0.5, 0.85, 1.5)   # congelada
+		elif float(e["infect"]) > 0.0:
+			tint = Color(0.65, 1.3, 0.55)  # infectada
+		elif float(e["slow"]) > 0.0:
+			tint = Color(0.85, 0.7, 1.3)   # em câmera lenta
 		if float(e["flash"]) > 0.0:
 			tint = Color(2.2, 1.4, 1.4)  # pisca claro ao levar dano
 		var swing := float(e["swing"])

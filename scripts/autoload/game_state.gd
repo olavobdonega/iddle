@@ -79,6 +79,8 @@ var _playtest_backup: Dictionary = {}  # o playtest não muda o progresso: orbes
 var _save_timer := 0.0
 var _offer_cooldown := 0.0
 var _emit_timer := 0.0
+var _dirty := false             # há mudança a mostrar no HUD (agrupada, para não reconstruir o HUD a cada morte)
+var _kill_msg_at := 0           # instante (ms) do último aviso de criatura derrotada
 
 
 func _ready() -> void:
@@ -189,7 +191,7 @@ func close_workshop() -> void:
 
 func collect_crystal() -> void:
 	_add_xp(xp_per_crystal)
-	changed.emit()
+	_dirty = true
 
 
 func collect_sap() -> void:
@@ -201,7 +203,7 @@ func collect_sap() -> void:
 func collect_orb() -> void:
 	orbs += 1 + harvest_bonus
 	run_orbs += 1 + harvest_bonus
-	changed.emit()
+	_dirty = true
 
 
 # Tempo entre golpes da espada. Cada melhoria de espada deixa a lâmina mais rápida.
@@ -214,8 +216,12 @@ func enemy_killed(enemy: Dictionary) -> void:
 	kills += 1
 	if lifesteal > 0.0:
 		hp = minf(max_hp(), hp + lifesteal)
-	message.emit("%s derrotado." % enemy["name"])
-	changed.emit()
+	# Com poderes as mortes vêm aos montes: o aviso sai no máximo a cada 1,2 s e o HUD é atualizado em grupo.
+	var now := Time.get_ticks_msec()
+	if now - _kill_msg_at >= 1200:
+		_kill_msg_at = now
+		message.emit("%s derrotado." % enemy["name"])
+	_dirty = true
 
 
 # Chamado pelo mundo quando um inimigo acerta o explorador por trás ou pelos lados.
@@ -269,22 +275,25 @@ func pick_upgrade(id: String) -> void:
 	changed.emit()
 
 
-# Escolhas de nível: poderes que o jogador ainda não tem e níveis seguintes dos que já tem.
+# Escolhas de nível: poderes novos (enquanto houver vaga entre os MAX_POWERS) e o próximo nível dos
+# que o jogador já tem. Poderes no nível máximo não aparecem.
 func _power_options() -> Array:
 	var options: Array = []
+	var slots_full := owned_powers.size() >= RunData.MAX_POWERS
 	for power in RunData.POWERS:
 		var id: String = power["id"]
 		var lvl := int(owned_powers.get(id, 0))
-		if lvl >= RunData.POWER_MAX_LEVEL:
+		if lvl >= RunData.POWER_MAX_LEVEL or (lvl == 0 and slots_full):
 			continue
+		var next := lvl + 1
+		var title: String
 		if lvl == 0:
-			options.append({"id": "power:" + id, "name": "%s (novo)" % power["name"], "desc": power["desc"]})
+			title = "%s (novo)" % power["name"]
+		elif next >= RunData.POWER_MAX_LEVEL:
+			title = "%s → %s (nível %d)" % [power["name"], power["evolved"], next]
 		else:
-			options.append({
-				"id": "power:" + id,
-				"name": "%s: nível %d" % [power["name"], lvl + 1],
-				"desc": "Aumenta dano e alcance de %s" % String(power["name"]).to_lower(),
-			})
+			title = "%s: nível %d" % [power["name"], next]
+		options.append({"id": "power:" + id, "name": title, "desc": RunData.power_level_text(id, next)})
 	return options
 
 
@@ -370,8 +379,9 @@ func _process(delta: float) -> void:
 			_offer_upgrades()
 
 	_emit_timer += delta
-	if _emit_timer >= 0.25:
+	if _emit_timer >= 0.25 or (_dirty and _emit_timer >= 0.1):
 		_emit_timer = 0.0
+		_dirty = false
 		changed.emit()
 
 	_save_timer += delta

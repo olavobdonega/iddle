@@ -314,10 +314,23 @@ func _show_upgrades(options: Array) -> void:
 	var col: VBoxContainer = _upgrade["col"]
 	_clear(col)
 	_add_label(col, "Nível %d: escolha um poder" % GameState.level, 34, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, _powers_text(true), 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	for opt in options:
 		var b := _add_button(col, "%s\n%s" % [opt["name"], opt["desc"]])
 		b.pressed.connect(_on_pick_upgrade.bind(opt["id"]))
 	_open_overlay(_upgrade)
+
+
+# Poderes da run com o nível de cada um (nome completo ou curto) e quantas vagas já foram usadas.
+func _powers_text(full: bool) -> String:
+	var names: Array[String] = []
+	for power in RunData.POWERS:
+		var lvl := int(GameState.owned_powers.get(power["id"], 0))
+		if lvl > 0:
+			names.append("%s %d" % [RunData.power_name(power["id"], lvl) if full else power["short"], lvl])
+	if names.is_empty():
+		return "Nenhum poder ainda (vagas: 0/%d)" % RunData.MAX_POWERS
+	return "Poderes %d/%d: %s" % [names.size(), RunData.MAX_POWERS, " · ".join(names)]
 
 
 func _on_pick_upgrade(id: String) -> void:
@@ -378,7 +391,7 @@ func _on_run_ended(summary: Dictionary) -> void:
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %d\nVida %d/%d   Força %d   Agilidade %d   Espada %d" % [
+	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %d\nVida %d/%d   Força %d   Agilidade %d   Espada %d\n%s" % [
 		GameState.floor_index + 1,
 		GameState.zone()["name"],
 		GameState.time_text(),
@@ -391,6 +404,7 @@ func _refresh() -> void:
 		GameState.run_force,
 		GameState.run_agi,
 		GameState.sword_level + 1,
+		_powers_text(false),
 	]
 
 	_base_stats.text = "Orbes: %d    Melhor bioma: %d    Runs: %d" % [
