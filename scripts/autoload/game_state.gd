@@ -20,12 +20,13 @@ const REPAIR_COST := 25
 const REPAIR_HP := 30.0
 const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
-# XP para subir de nível: XP_BASE + XP_SCALE * (nível - 1)^XP_GROWTH (6, 8, 12, 17, 24 ... 73 no 10, 228 no 20).
+# XP para subir de nível: XP_BASE + XP_SCALE * (nível - 1)^XP_GROWTH (6, 7, 9, 15, 25 ... 152 no 10, 950 no 20).
 # Os primeiros níveis são baratos; depois, mais inimigos dão mais cristais, mas cada nível pede bem mais.
 const XP_BASE := 6.0
-const XP_SCALE := 2.0
-const XP_GROWTH := 1.6
-const LEVEL_OFFER_GAP := 8.0   # segundos mínimos entre duas telas de melhoria; níveis extras esperam na fila
+const XP_SCALE := 0.6
+const XP_GROWTH := 2.5
+const LEVEL_OFFER_GAP := 12.0  # segundos mínimos entre duas telas de melhoria nos níveis altos; extras esperam na fila
+const LEVEL_OFFER_GAP_STEP := 2.0  # o intervalo cresce 2 s por nível depois do 3º, até LEVEL_OFFER_GAP
 const FRAGMENT_KILLS := 40  # criaturas derrotadas por fragmento ganho
 const META_BASE_COST := 2
 const START_ORBS_BONUS := 30
@@ -279,10 +280,10 @@ func pick_upgrade(id: String) -> void:
 	else:
 		upgrade_counts[id] = int(upgrade_counts.get(id, 0)) + 1
 		_apply_upgrade(id)
-	# Uma escolha por vez: se houver mais níveis na fila, a próxima tela espera LEVEL_OFFER_GAP segundos.
+	# Uma escolha por vez: se houver mais níveis na fila, a próxima tela espera um intervalo que cresce com o nível.
 	pending_levels -= 1
 	paused = false
-	_offer_cooldown = LEVEL_OFFER_GAP
+	_offer_cooldown = clampf((level - 3) * LEVEL_OFFER_GAP_STEP, 0.0, LEVEL_OFFER_GAP)
 	level_offer_closed.emit()
 	changed.emit()
 
