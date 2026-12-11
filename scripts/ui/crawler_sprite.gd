@@ -24,8 +24,9 @@ func impact_phase() -> float:
 	return float(IMPACT_FRAME) / ATTACK_FRAMES
 
 
-# step: distância andada (pixels); swing: fase do ataque (0 a 1) ou -1 sem ataque.
-func draw(canvas: CanvasItem, center: Vector2, facing: float, step: float, swing: float, tint: Color) -> void:
+# step: distância andada (pixels); swing: fase do ataque (0 a 1) ou -1 sem ataque; scale: tamanho
+# relativo (jovens são menores, blindados maiores).
+func draw(canvas: CanvasItem, center: Vector2, facing: float, step: float, swing: float, tint: Color, scale := 1.0) -> void:
 	var pose := pose_index(facing)
 	var atlas: Texture2D = WALK_ATLAS
 	var frame := floori(fposmod(step, STEP_LENGTH) / STEP_LENGTH * WALK_FRAMES) % WALK_FRAMES
@@ -33,5 +34,5 @@ func draw(canvas: CanvasItem, center: Vector2, facing: float, step: float, swing
 		atlas = ATTACK_ATLAS
 		frame = clampi(floori(swing * ATTACK_FRAMES), 0, ATTACK_FRAMES - 1)
 	var source := Rect2(Vector2(frame, pose) * CELL, CELL)
-	var size := CELL * DRAW_SCALE
+	var size := CELL * DRAW_SCALE * scale
 	canvas.draw_texture_rect_region(atlas, Rect2(center - size / 2.0, size), source, tint)

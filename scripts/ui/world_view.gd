@@ -21,7 +21,15 @@ const ENEMY_ATTACK_COOLDOWN := 1.3    # segundos entre dois ataques do mesmo ini
 const ENEMY_SWING_TIME := 0.5          # duração da animação de ataque; o golpe acerta no quadro de impacto
 const ENEMY_SWING_REACH := 12.0        # folga de alcance para o golpe que já começou
 const HURT_GRACE := 0.6               # segundos de invulnerabilidade depois de levar um golpe
-const ENEMY_RECOIL := 36.0             # recuo do inimigo depois de atacar (aparado ou não)
+const ENEMY_RECOIL := 260.0            # impulso (px/s) do recuo depois de atacar, aparado ou não
+const ENEMY_KNOCKBACK := 180.0         # impulso (px/s) de quem leva um golpe de espada e sobrevive
+const KNOCKBACK_DECAY := 9.0           # quão rápido o impulso some (por segundo)
+const ENEMY_TURN_RATE := 12.0          # rapidez com que o rastejante vira para a nova direção
+const FLANK_RANGE := 260.0             # abaixo dessa distância, cada rastejante abre pelo seu flanco
+const FLANK_MAX := 0.7                 # força máxima do desvio lateral
+const LUNGE := 8.0                     # avanço visual (px) do bote no ataque
+const HIT_FLASH_TIME := 0.12
+const DEATH_TIME := 0.3                # o corpo some aos poucos nesse tempo
 const ENEMY_MIN_GAP := 26.0            # distância mínima entre um inimigo e o explorador
 const ENEMY_SPACING := 32.0            # distância mínima entre dois inimigos (evita que se empilhem)
 const ENEMY_SPEED := PLAYER_SPEED      # inimigos andam na velocidade do explorador sem melhorias
@@ -78,7 +86,8 @@ var _camera := Vector2.ZERO
 var _base_color := Color.BLACK
 var _decor: Array[Dictionary] = []
 var _items: Array[Dictionary] = []      # {kind: "crystal"|"sap"|"orb", pos, life}; life < 0 = permanente
-var _enemies: Array[Dictionary] = []    # {data, pos, hp, max_hp, speed, cd, color, alive}
+var _enemies: Array[Dictionary] = []    # {data, pos, hp, max_hp, speed, cd, color, alive, facing, step, swing, kb, flank, flash}
+var _corpses: Array[Dictionary] = []    # rastejantes mortos sumindo: {pos, facing, step, scale, armored, t}
 var _rng := RandomNumberGenerator.new()
 var _spawn_timer := 0.0
 var _next_spawn_angle := 0.0
@@ -149,6 +158,7 @@ func _build_floor(index: int) -> void:
 		_spawn_item("sap", _random_point(), -1.0)
 
 	_enemies.clear()
+	_corpses.clear()
 	_next_spawn_angle = _rng.randf() * TAU
 	for i in ENEMIES_START:
 		_spawn_enemy()
@@ -180,6 +190,9 @@ func _spawn_enemy() -> void:
 		"facing": 0.0,
 		"step": _rng.randf() * 100.0,
 		"swing": -1.0,
+		"kb": Vector2.ZERO,
+		"flank": _rng.randf_range(-FLANK_MAX, FLANK_MAX),
+		"flash": 0.0,
 		"color": Color("#8796ad") if data == reinforcement else Color(Palette.CREATURE_COLORS[GameState.floor_index]),
 		"alive": true,
 	})
@@ -280,6 +293,10 @@ func _process(delta: float) -> void:
 	_update_enemies(delta)
 	_hit_flash = maxf(0.0, _hit_flash - delta)
 	_hurt_grace = maxf(0.0, _hurt_grace - delta)
+	for i in range(_corpses.size() - 1, -1, -1):
+		_corpses[i]["t"] = float(_corpses[i]["t"]) - delta
+		if float(_corpses[i]["t"]) <= 0.0:
+			_corpses.remove_at(i)
 	_update_camera()
 	queue_redraw()
 
@@ -357,6 +374,8 @@ func _strike() -> void:
 		if e["alive"] and _in_sword_area(e["pos"]):
 			var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
 			e["hp"] = float(e["hp"]) - dmg
+			e["flash"] = HIT_FLASH_TIME
+			e["kb"] = ((e["pos"] as Vector2) - _player_pos).normalized() * ENEMY_KNOCKBACK
 			if float(e["hp"]) <= 0.0:
 				_kill(e)
 
@@ -410,6 +429,7 @@ func _power_damage(e: Dictionary, dmg: float) -> void:
 	if not e["alive"]:
 		return
 	e["hp"] = float(e["hp"]) - maxf(1.0, dmg - float(e["data"]["def"]))
+	e["flash"] = HIT_FLASH_TIME
 	if float(e["hp"]) <= 0.0:
 		_kill(e)
 
@@ -500,6 +520,8 @@ func _draw_powers() -> void:
 # A criatura morta sempre solta um cristal e, às vezes, um orbe, no lugar onde caiu.
 func _kill(e: Dictionary) -> void:
 	e["alive"] = false
+	_corpses.append({"pos": e["pos"], "facing": e["facing"], "step": e["step"],
+		"scale": float(e["data"].get("scale", 1.0)), "armored": e["armored"], "t": DEATH_TIME})
 	GameState.enemy_killed(e["data"])
 	var pos: Vector2 = e["pos"]
 	for i in _rng.randi_range(CRYSTAL_DROP_MIN, CRYSTAL_DROP_MAX):
@@ -573,16 +595,35 @@ func _update_enemies(delta: float) -> void:
 		var dist := to_player.length()
 		e["cd"] = maxf(0.0, float(e["cd"]) - delta)
 
-		if dist > 0.01:
-			e["facing"] = to_player.angle()
+		e["flash"] = maxf(0.0, float(e["flash"]) - delta)
+
+		# Direção da caminhada: reto para o explorador de longe; de perto, cada rastejante abre pelo
+		# seu flanco e chega pelos lados. A velocidade é sempre a mesma, só a direção muda.
+		var heading := to_player / dist if dist > 0.01 else Vector2.RIGHT
+		if dist < FLANK_RANGE:
+			var side := Vector2(-heading.y, heading.x) * float(e["flank"]) * (1.0 - dist / FLANK_RANGE)
+			heading = (heading + side).normalized()
+
+		# Impulso de recuo ou de golpe recebido: empurra e some aos poucos, sem teletransporte.
+		var kb: Vector2 = e["kb"]
+		kb *= exp(-KNOCKBACK_DECAY * delta)
+		e["kb"] = kb if kb.length() > 4.0 else Vector2.ZERO
+
+		var move := 0.0
 		if dist > ENEMY_MIN_GAP:
-			var move := minf(float(e["speed"]) * delta, dist - ENEMY_MIN_GAP)
-			e["pos"] = pos + to_player / dist * move
-			e["step"] = float(e["step"]) + move
-		else:
+			move = minf(float(e["speed"]) * delta, dist - ENEMY_MIN_GAP)
+		pos += heading * move + kb * delta
+		var gap := pos - _player_pos
+		if gap.length() < ENEMY_MIN_GAP:
 			# O explorador empurra quem encosta nele, para nenhum inimigo ficar por cima do corpo.
-			var away := -to_player / dist if dist > 0.01 else Vector2.from_angle(_rng.randf() * TAU)
-			e["pos"] = _player_pos + away * ENEMY_MIN_GAP
+			var away := gap.normalized() if gap.length() > 0.01 else Vector2.from_angle(_rng.randf() * TAU)
+			pos = _player_pos + away * ENEMY_MIN_GAP
+		e["pos"] = _clamp_world(pos)
+		e["step"] = float(e["step"]) + move
+
+		# Vira suavemente: para onde anda, ou para o explorador quando está parado ou atacando.
+		var look := heading.angle() if move > 0.5 and float(e["swing"]) < 0.0 else to_player.angle()
+		e["facing"] = lerp_angle(float(e["facing"]), look, 1.0 - exp(-ENEMY_TURN_RATE * delta))
 
 		# O ataque começa ao encostar e só acerta no quadro de impacto da animação.
 		var swing := float(e["swing"])
@@ -635,7 +676,7 @@ func _separate_enemies() -> void:
 func _enemy_attack(e: Dictionary) -> void:
 	e["cd"] = ENEMY_ATTACK_COOLDOWN
 	var to_enemy: Vector2 = (e["pos"] - _player_pos).normalized()
-	e["pos"] = _clamp_world((e["pos"] as Vector2) + to_enemy * ENEMY_RECOIL)
+	e["kb"] = to_enemy * ENEMY_RECOIL
 	if _facing_dir.dot(to_enemy) >= FRONT_DOT:
 		return  # aparado pela espada
 	if _hurt_grace > 0.0:
@@ -666,6 +707,11 @@ func _draw() -> void:
 	for it in _items:
 		_draw_item(it)
 
+	for c in _corpses:
+		var fade := float(c["t"]) / DEATH_TIME
+		var tint := Color(0.8, 0.88, 1.0, fade) if c["armored"] else Color(1, 1, 1, fade)
+		_crawler.draw(self, c["pos"], float(c["facing"]), float(c["step"]), -1.0, tint,
+			float(c["scale"]) * lerpf(0.7, 1.0, fade))
 	for e in _enemies:
 		_draw_enemy(e)
 
@@ -709,9 +755,16 @@ func _draw_item(it: Dictionary) -> void:
 func _draw_enemy(e: Dictionary) -> void:
 	var cp: Vector2 = e["pos"]
 	if e["data"].get("sprite", "") == "crawler":
+		var scale := float(e["data"].get("scale", 1.0))
 		var tint := Color(0.8, 0.88, 1.0) if e["armored"] else Color.WHITE
-		_crawler.draw(self, cp, float(e["facing"]), float(e["step"]), float(e["swing"]), tint)
-		_draw_enemy_hp(e, cp + Vector2(0, -38))
+		if float(e["flash"]) > 0.0:
+			tint = Color(2.2, 1.4, 1.4)  # pisca claro ao levar dano
+		var swing := float(e["swing"])
+		var lunge := Vector2.ZERO
+		if swing >= 0.0:
+			lunge = Vector2.from_angle(float(e["facing"])) * sin(swing * PI) * LUNGE
+		_crawler.draw(self, cp + lunge, float(e["facing"]), float(e["step"]), swing, tint, scale)
+		_draw_enemy_hp(e, cp + Vector2(0, -38.0 * scale))
 		return
 	draw_circle(cp + Vector2(0, 8), 14.0, Color(0, 0, 0, 0.3))
 	draw_circle(cp, 18.0, e["color"])
