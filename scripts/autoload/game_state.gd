@@ -37,11 +37,14 @@ var last_summary: Dictionary = {}
 
 # Run atual (não é salva)
 var run_active := false
+var playtest_run := false
+var wave_reward_claimed := false
 var paused := false
 var floor_index := 0
 var floors_cleared := 0
 var kills := 0
 var orbs := 0              # moeda para comprar habilidades e reparar na loja
+var biome_duration: float = RunData.BIOME_TIME
 var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
 var xp := 0
@@ -97,14 +100,21 @@ func time_text() -> String:
 
 # ---------- Ciclo da run ----------
 
-func start_run() -> void:
+func biome_progress() -> float:
+	return clampf(1.0 - biome_time_left / biome_duration, 0.0, 1.0)
+
+
+func start_run(playtest := false) -> void:
+	playtest_run = playtest
+	wave_reward_claimed = false
 	run_active = true
 	paused = false
 	floor_index = 0
 	floors_cleared = 0
 	kills = 0
 	orbs = int(meta["points"]) * START_ORBS_BONUS
-	biome_time_left = RunData.BIOME_TIME
+	biome_duration = RunData.PLAYTEST_TIME if playtest_run else RunData.BIOME_TIME
+	biome_time_left = biome_duration
 	level = 1
 	xp = 0
 	xp_need = XP_FIRST
@@ -124,7 +134,8 @@ func start_run() -> void:
 	run_vit = 3 + int(meta["vitality"])
 	run_agi = 1 + int(meta["agility"])
 	hp = max_hp()
-	runs_played += 1
+	if not playtest_run:
+		runs_played += 1
 	run_started.emit()
 	floor_changed.emit(floor_index)
 	message.emit("Bioma 1: sobreviva até o tempo acabar. Cristais dão XP.")
@@ -139,9 +150,9 @@ func end_run(victory: bool, reason := "") -> void:
 	var earned := floors_cleared * 2 + kills / 3
 	if victory:
 		earned += 5
-	fragments += earned
-	best_floor = maxi(best_floor, floors_cleared)
-	last_summary = {
+	if playtest_run:
+		earned = 0
+	var summary := {
 		"victory": victory,
 		"reason": reason,
 		"floors": floors_cleared,
@@ -149,8 +160,12 @@ func end_run(victory: bool, reason := "") -> void:
 		"level": level,
 		"earned": earned,
 	}
-	save_game()
-	run_ended.emit(last_summary)
+	if not playtest_run:
+		fragments += earned
+		best_floor = maxi(best_floor, floors_cleared)
+		last_summary = summary
+		save_game()
+	run_ended.emit(summary)
 	changed.emit()
 
 
@@ -344,6 +359,11 @@ func _process(delta: float) -> void:
 			floors_cleared += 1
 			end_run(true, "vitoria")
 			return
+		if not wave_reward_claimed and biome_progress() >= RunData.REINFORCEMENT_PROGRESS:
+			wave_reward_claimed = true
+			orbs += RunData.WAVE_REWARD_ORBS
+			message.emit("Primeira onda sobrevivida! +%d orbes. Reforços a caminho." % RunData.WAVE_REWARD_ORBS)
+			changed.emit()
 
 	_emit_timer += delta
 	if _emit_timer >= 0.25:
