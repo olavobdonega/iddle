@@ -147,7 +147,7 @@ func _build_base() -> void:
 	var start := _menu_button(col, "▶  JOGAR", true)
 	start.pressed.connect(GameState.start_run)
 
-	var upgrades := _menu_button(col, "Melhorias permanentes")
+	var upgrades := _menu_button(col, "◆  Melhorias permanentes")
 	var details := VBoxContainer.new()
 	details.add_theme_constant_override("separation", 12)
 	details.visible = false
@@ -161,12 +161,12 @@ func _build_base() -> void:
 			_rebuild_meta()
 	)
 
-	var history := _menu_button(col, "Progresso da exploração")
+	var history := _menu_button(col, "★  Progresso da exploração")
 	_base_last = _add_label(col, "", 24, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	_base_last.visible = false
 	history.pressed.connect(func() -> void: _base_last.visible = not _base_last.visible)
 
-	var playtest := _menu_button(col, "Playtest • 4 min")
+	var playtest := _menu_button(col, "▷  Playtest • 4 min")
 	playtest.pressed.connect(GameState.start_run.bind(true))
 	_add_label(col, "Playtest sem salvar orbes ou compras", 20, Color("#a7b5d7"), HORIZONTAL_ALIGNMENT_CENTER)
 
@@ -177,18 +177,69 @@ func _menu_button(parent: Control, caption: String, primary: bool = false) -> Bu
 	button.custom_minimum_size = Vector2(0, 112 if primary else 82)
 	button.add_theme_font_size_override("font_size", 42 if primary else 29)
 	button.add_theme_color_override("font_color", Color("#e5faff"))
-	for state in ["normal", "hover", "pressed", "focus"]:
-		var fill := Color("#073a50") if primary else Color("#111b35")
-		if state == "hover" or state == "pressed":
-			fill = fill.lightened(0.15)
-		var style := _box(fill, 18)
-		style.set_border_width_all(3 if primary else 2)
-		style.border_color = Color("#39eaff") if primary else Color("#687be0")
-		style.shadow_color = Color(0.12, 0.65, 1.0, 0.35)
-		style.shadow_size = 9 if primary else 4
-		button.add_theme_stylebox_override(state, style)
+	button.add_theme_color_override("font_hover_color", Color.WHITE)
+	button.add_theme_color_override("font_pressed_color", Color.WHITE)
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	var art := Control.new()
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(art)
+	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	art.show_behind_parent = true
+	art.draw.connect(func() -> void: _draw_menu_button(art, button, primary))
+	art.resized.connect(art.queue_redraw)
+	button.mouse_entered.connect(art.queue_redraw)
+	button.mouse_exited.connect(art.queue_redraw)
+	button.button_down.connect(art.queue_redraw)
+	button.button_up.connect(art.queue_redraw)
+	button.focus_entered.connect(art.queue_redraw)
+	button.focus_exited.connect(art.queue_redraw)
 	parent.add_child(button)
 	return button
+
+
+func _menu_hex(w: float, h: float, inset: float) -> PackedVector2Array:
+	var cut := minf(h * 0.42, w * 0.12)
+	return PackedVector2Array([
+		Vector2(cut + inset, inset), Vector2(w - cut - inset, inset),
+		Vector2(w - inset, h * 0.5), Vector2(w - cut - inset, h - inset),
+		Vector2(cut + inset, h - inset), Vector2(inset, h * 0.5)
+	])
+
+
+func _draw_menu_button(canvas: Control, button: Button, primary: bool) -> void:
+	var w := canvas.size.x
+	var h := canvas.size.y
+	if w < 30.0 or h < 30.0:
+		return
+	var cyan := Color("#38edff") if primary else Color("#29cfff")
+	var violet := Color("#38edff") if primary else Color("#d47cff")
+	var fill := Color("#073a50") if primary else Color("#10182f")
+	if button.is_hovered() or button.has_focus():
+		fill = fill.lightened(0.12)
+	if button.button_pressed:
+		fill = fill.lightened(0.22)
+	var outline := _menu_hex(w, h, 6.0)
+	canvas.draw_colored_polygon(outline, fill)
+	var closed := outline.duplicate()
+	closed.append(outline[0])
+	canvas.draw_polyline(closed, Color(cyan, 0.10), 12.0, true)
+	canvas.draw_polyline(closed, Color(cyan, 0.22), 7.0, true)
+	var inner := _menu_hex(w, h, 12.0)
+	inner.append(inner[0])
+	canvas.draw_polyline(inner, Color(cyan, 0.35), 1.0, true)
+	for i in range(6):
+		var p := outline[i]
+		var q := outline[(i + 1) % 6]
+		for j in range(12):
+			var f := float(j) / 12.0
+			var next := float(j + 1) / 12.0
+			var c := cyan.lerp(violet, clampf(p.lerp(q, f).x / w, 0.0, 1.0))
+			canvas.draw_line(p.lerp(q, f), p.lerp(q, next), c, 3.0, true)
+	# Reflexos e detalhes tecnológicos nas bordas.
+	var cut := minf(h * 0.42, w * 0.12)
+	canvas.draw_line(Vector2(cut + 16, 10), Vector2(w * 0.36, 10), Color(cyan, 0.85), 2.0, true)
+	canvas.draw_line(Vector2(w * 0.64, h - 10), Vector2(w - cut - 16, h - 10), Color(violet, 0.85), 2.0, true)
 
 
 func _draw_menu_space(canvas: Control) -> void:
