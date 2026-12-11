@@ -9,6 +9,10 @@ const PANEL := Color(0.06, 0.07, 0.10, 0.92)
 const BUTTON := Color("#2b3142")
 const BUTTON_HOVER := Color("#3a4259")
 const BUTTON_DISABLED := Color("#1c2030")
+const BUTTON_MIN_HEIGHT := 80.0
+const BUTTON_PAD := Vector2(20, 12)     # espaço entre a borda do botão e o texto
+const MODAL_MARGIN_X := 24.0            # margem lateral das janelas
+const MODAL_MARGIN_Y := 80.0            # espaço mínimo acima e abaixo das janelas
 
 const REASON_TEXT := {
 	"vitoria": "Bioma concluído!",
@@ -25,6 +29,7 @@ var _base_meta: VBoxContainer
 var _run_layer: Control
 var _world: WorldView
 var _hud: Label
+var _hud_box: VBoxContainer
 var _toast: Label
 var _toast_tween: Tween
 
@@ -108,6 +113,7 @@ func _build_base() -> void:
 
 	var scroll := ScrollContainer.new()
 	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_base.add_child(scroll)
 
 	var col := VBoxContainer.new()
@@ -115,10 +121,11 @@ func _build_base() -> void:
 	col.add_theme_constant_override("separation", 18)
 	scroll.add_child(col)
 
-	_add_label(col, "ORIN KAPPA", 52, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	var title := _add_label(col, "ORIN KAPPA", 52, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	title.custom_minimum_size = Vector2(0, 90)
+	title.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	_base_stats = _add_label(col, "", 28, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	_base_last = _add_label(col, "", 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
-	_base_last.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	var start := Button.new()
 	start.text = "Iniciar run"
@@ -178,25 +185,32 @@ func _build_run_layer() -> void:
 	_world.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_run_layer.add_child(_world)
 
+	# HUD no topo e, logo abaixo dele, os avisos: os dois quebram linha em telas estreitas.
+	_hud_box = VBoxContainer.new()
+	_hud_box.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_hud_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_box.add_theme_constant_override("separation", 12)
+	_run_layer.add_child(_hud_box)
+
 	var top := PanelContainer.new()
-	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_theme_stylebox_override("panel", _panel_style())
-	_run_layer.add_child(top)
+	_hud_box.add_child(top)
 
-	_hud = Label.new()
-	_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hud = _add_label(top, "", 24, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(_hud)
 
-	_toast = Label.new()
-	_toast.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_toast.offset_top = 210.0
-	_toast.offset_bottom = 260.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var toast_margin := MarginContainer.new()
+	toast_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_margin.add_theme_constant_override("margin_left", 24)
+	toast_margin.add_theme_constant_override("margin_right", 24)
+	_hud_box.add_child(toast_margin)
+
+	_toast = _add_label(toast_margin, "", 26, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.add_theme_color_override("font_outline_color", Color.BLACK)
+	_toast.add_theme_constant_override("outline_size", 6)
 	_toast.modulate.a = 0.0
-	_run_layer.add_child(_toast)
 
 	var quit := Button.new()
 	quit.text = "Desistir"
@@ -247,24 +261,48 @@ func _make_overlay() -> Dictionary:
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.add_child(dim)
 
+	# A janela ocupa a largura da tela (menos a margem), fica centrada na vertical e tem a altura
+	# do conteúdo. Só rola se o conteúdo não couber na tela.
+	var frame := VBoxContainer.new()
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.offset_left = MODAL_MARGIN_X
+	frame.offset_right = -MODAL_MARGIN_X
+	frame.offset_top = MODAL_MARGIN_Y
+	frame.offset_bottom = -MODAL_MARGIN_Y
+	frame.alignment = BoxContainer.ALIGNMENT_CENTER
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(frame)
+
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	panel.offset_left = 24.0
-	panel.offset_top = 120.0
-	panel.offset_right = -24.0
-	panel.offset_bottom = -120.0
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_theme_stylebox_override("panel", _panel_style())
-	overlay.add_child(panel)
+	frame.add_child(panel)
 
 	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(scroll)
 
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", 14)
 	scroll.add_child(col)
-	return {"overlay": overlay, "col": col}
+	return {"overlay": overlay, "frame": frame, "scroll": scroll, "col": col}
+
+
+# Mostra a janela e ajusta a altura da rolagem ao conteúdo, limitada ao espaço da tela.
+func _open_overlay(ov: Dictionary) -> void:
+	ov["overlay"].visible = true
+	var scroll: ScrollContainer = ov["scroll"]
+	scroll.custom_minimum_size.y = 0.0
+	var frame: Control = ov["frame"]
+	frame.modulate.a = 0.0  # invisível enquanto mede, para não piscar no tamanho errado
+	var panel_style := _panel_style()
+	# Textos que quebram linha só sabem a própria altura depois que a largura assenta: mede duas vezes.
+	for i in 2:
+		await get_tree().process_frame
+		var room: float = frame.size.y - panel_style.content_margin_top - panel_style.content_margin_bottom
+		scroll.custom_minimum_size.y = minf((ov["col"] as Control).get_combined_minimum_size().y, room)
+	frame.modulate.a = 1.0
 
 
 # Escolha de 3 cartas ao subir de nível.
@@ -274,9 +312,8 @@ func _show_upgrades(options: Array) -> void:
 	_add_label(col, "Nível %d: escolha uma melhoria" % GameState.level, 34, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	for opt in options:
 		var b := _add_button(col, "%s\n%s" % [opt["name"], opt["desc"]])
-		b.custom_minimum_size = Vector2(0, 130)
 		b.pressed.connect(_on_pick_upgrade.bind(opt["id"]))
-	_upgrade["overlay"].visible = true
+	_open_overlay(_upgrade)
 
 
 func _on_pick_upgrade(id: String) -> void:
@@ -318,7 +355,7 @@ func _show_workshop() -> void:
 	var back_to_run := _add_button(col, "Voltar à batalha")
 	back_to_run.pressed.connect(GameState.close_workshop)
 
-	_workshop["overlay"].visible = true
+	_open_overlay(_workshop)
 
 
 func _on_buy_ability(id: String) -> void:
@@ -347,20 +384,20 @@ func _on_run_ended(summary: Dictionary) -> void:
 	], 30, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	var back := _add_button(col, "Voltar à base")
 	back.pressed.connect(_show_base)
-	_end["overlay"].visible = true
+	_open_overlay(_end)
 
 
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d: %s    Tempo %s\nOrbes %d    Nível %d (XP %d/%d)\nVida %d/%d    Força %d    Agilidade %d    Espada %d" % [
+	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %d\nVida %d/%d   Força %d   Agilidade %d   Espada %d" % [
 		GameState.floor_index + 1,
 		GameState.zone()["name"],
 		GameState.time_text(),
-		GameState.orbs,
 		GameState.level,
 		GameState.xp,
 		GameState.xp_need,
+		GameState.orbs,
 		int(GameState.hp),
 		int(GameState.max_hp()),
 		GameState.run_force,
@@ -413,17 +450,39 @@ func _add_label(parent: Control, text: String, font_size: int, color: Color, ali
 	var label := Label.new()
 	label.text = text
 	label.horizontal_alignment = align
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	parent.add_child(label)
 	return label
 
 
+# Botão com o texto num Label interno que quebra linha: a altura do botão acompanha o texto,
+# então nada fica cortado nem força rolagem lateral em telas estreitas.
 func _add_button(parent: Control, text: String) -> Button:
 	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = Vector2(0, 80)
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(0, BUTTON_MIN_HEIGHT)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(b)
+
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", 28)
+	label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	label.offset_left = BUTTON_PAD.x
+	label.offset_right = -BUTTON_PAD.x
+	label.offset_top = BUTTON_PAD.y
+	label.offset_bottom = -BUTTON_PAD.y
+	b.add_child(label)
+
+	var fit := func() -> void:
+		var need := label.get_combined_minimum_size().y + BUTTON_PAD.y * 2.0
+		b.custom_minimum_size.y = maxf(BUTTON_MIN_HEIGHT, need)
+	label.resized.connect(fit)
+	label.minimum_size_changed.connect(fit)
+	b.draw.connect(func() -> void: label.modulate.a = 0.35 if b.disabled else 1.0)
 	return b

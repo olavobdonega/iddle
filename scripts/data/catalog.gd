@@ -12,9 +12,9 @@ const ZONES := [
 		"required_cp": 0,
 		"creatures": [
 			{"name": "Criatura dócil", "hp": 6, "atk": 3, "def": 0},
-			{"name": "Rastejante", "hp": 5, "atk": 4, "def": 1},
+			{"name": "Rastejante", "hp": 5, "atk": 4, "def": 1, "sprite": "crawler"},
 		],
-		"reinforcement": {"name": "Rastejante blindado", "hp": 12, "atk": 6, "def": 2},
+		"reinforcement": {"name": "Rastejante blindado", "hp": 12, "atk": 6, "def": 2, "sprite": "crawler"},
 	},
 	{
 		"name": "Floresta bioluminescente",

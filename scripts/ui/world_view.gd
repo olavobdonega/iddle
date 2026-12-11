@@ -9,6 +9,7 @@ extends Control
 const WORLD_SIZE := Vector2(2400.0, 2400.0)
 const SPAWN_POINT := Vector2(1200.0, 1200.0)
 const WARRIOR_SPRITE := preload("res://scripts/ui/warrior_sprite.gd")
+const CRAWLER_SPRITE := preload("res://scripts/ui/crawler_sprite.gd")
 const REINFORCEMENT_CHANCE := 0.25
 const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
@@ -17,6 +18,8 @@ const STRIDE_BLEND := 10.0             # rapidez para entrar e sair da animaçã
 const PICKUP_BASE := 34.0
 const CONTACT_RANGE := 44.0
 const ENEMY_ATTACK_COOLDOWN := 1.3    # segundos entre dois ataques do mesmo inimigo
+const ENEMY_SWING_TIME := 0.5          # duração da animação de ataque; o golpe acerta no quadro de impacto
+const ENEMY_SWING_REACH := 12.0        # folga de alcance para o golpe que já começou
 const HURT_GRACE := 0.6               # segundos de invulnerabilidade depois de levar um golpe
 const ENEMY_RECOIL := 36.0             # recuo do inimigo depois de atacar (aparado ou não)
 const ENEMY_MIN_GAP := 26.0            # distância mínima entre um inimigo e o explorador
@@ -63,6 +66,7 @@ const ENEMY_POWER_END := 2.2           # hp e ataque dos inimigos no fim do biom
 const ENEMY_ATK_START := 0.6           # no começo os golpes doem menos: inimigos tão rápidos quanto o explorador alcançam sempre
 
 var _warrior := WARRIOR_SPRITE.new()
+var _crawler := CRAWLER_SPRITE.new()
 var _step_phase := 0.0
 var _stride := 0.0                      # 0 parado, 1 andando (suavizado)
 var _player_pos := SPAWN_POINT
@@ -172,6 +176,10 @@ func _spawn_enemy() -> void:
 		"atk": float(data["atk"]) * lerpf(ENEMY_ATK_START, ENEMY_POWER_END, GameState.biome_progress()),
 		"speed": ENEMY_SPEED,
 		"cd": _rng.randf_range(0.0, ENEMY_ATTACK_COOLDOWN),
+		"armored": data == reinforcement,
+		"facing": 0.0,
+		"step": _rng.randf() * 100.0,
+		"swing": -1.0,
 		"color": Color("#8796ad") if data == reinforcement else Color(Palette.CREATURE_COLORS[GameState.floor_index]),
 		"alive": true,
 	})
@@ -565,15 +573,28 @@ func _update_enemies(delta: float) -> void:
 		var dist := to_player.length()
 		e["cd"] = maxf(0.0, float(e["cd"]) - delta)
 
+		if dist > 0.01:
+			e["facing"] = to_player.angle()
 		if dist > ENEMY_MIN_GAP:
-			e["pos"] = pos + to_player / dist * minf(float(e["speed"]) * delta, dist - ENEMY_MIN_GAP)
+			var move := minf(float(e["speed"]) * delta, dist - ENEMY_MIN_GAP)
+			e["pos"] = pos + to_player / dist * move
+			e["step"] = float(e["step"]) + move
 		else:
 			# O explorador empurra quem encosta nele, para nenhum inimigo ficar por cima do corpo.
 			var away := -to_player / dist if dist > 0.01 else Vector2.from_angle(_rng.randf() * TAU)
 			e["pos"] = _player_pos + away * ENEMY_MIN_GAP
 
-		if dist <= CONTACT_RANGE and float(e["cd"]) <= 0.0:
-			_enemy_attack(e)
+		# O ataque começa ao encostar e só acerta no quadro de impacto da animação.
+		var swing := float(e["swing"])
+		if swing >= 0.0:
+			var next := swing + delta / ENEMY_SWING_TIME
+			var impact := _crawler.impact_phase()
+			if swing < impact and next >= impact and dist <= CONTACT_RANGE + ENEMY_SWING_REACH:
+				_enemy_attack(e)
+			e["swing"] = next if next < 1.0 else -1.0
+		elif dist <= CONTACT_RANGE and float(e["cd"]) <= 0.0:
+			e["swing"] = 0.0
+			e["cd"] = ENEMY_ATTACK_COOLDOWN
 
 	for i in range(_enemies.size() - 1, -1, -1):
 		if not _enemies[i]["alive"]:
@@ -687,13 +708,22 @@ func _draw_item(it: Dictionary) -> void:
 
 func _draw_enemy(e: Dictionary) -> void:
 	var cp: Vector2 = e["pos"]
+	if e["data"].get("sprite", "") == "crawler":
+		var tint := Color(0.8, 0.88, 1.0) if e["armored"] else Color.WHITE
+		_crawler.draw(self, cp, float(e["facing"]), float(e["step"]), float(e["swing"]), tint)
+		_draw_enemy_hp(e, cp + Vector2(0, -38))
+		return
 	draw_circle(cp + Vector2(0, 8), 14.0, Color(0, 0, 0, 0.3))
 	draw_circle(cp, 18.0, e["color"])
 	draw_circle(cp + Vector2(-6, -4), 3.0, Color.BLACK)
 	draw_circle(cp + Vector2(6, -4), 3.0, Color.BLACK)
+	_draw_enemy_hp(e, cp + Vector2(0, -30))
+
+
+func _draw_enemy_hp(e: Dictionary, top: Vector2) -> void:
 	var ratio := clampf(float(e["hp"]) / float(e["max_hp"]), 0.0, 1.0)
-	draw_rect(Rect2(cp + Vector2(-18, -30), Vector2(36, 5)), Color(0, 0, 0, 0.5))
-	draw_rect(Rect2(cp + Vector2(-18, -30), Vector2(36 * ratio, 5)), Color("#e0572f"))
+	draw_rect(Rect2(top + Vector2(-18, 0), Vector2(36, 5)), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(top + Vector2(-18, 0), Vector2(36 * ratio, 5)), Color("#e0572f"))
 
 
 func _draw_player() -> void:
