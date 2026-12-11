@@ -16,8 +16,6 @@ signal workshop_closed
 
 const SAVE_PATH := "user://save.json"
 const SAVE_INTERVAL := 30.0
-const REPAIR_COST := 25
-const REPAIR_HP := 30.0
 const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
 # XP para subir de nível: XP_BASE + XP_SCALE * (nível - 1)^XP_GROWTH (6, 7, 9, 15, 25 ... 152 no 10, 950 no 20).
@@ -30,7 +28,6 @@ const LEVEL_OFFER_GAP_STEP := 2.0  # o intervalo cresce 2 s por nível depois do
 const FRAGMENT_KILLS := 40  # criaturas derrotadas por fragmento ganho
 const META_BASE_COST := 2
 const START_ORBS_BONUS := 30
-const ENGINE_BONUS := 0.25
 const MAGNET_BONUS := 60.0
 const SWORD_BASE_COOLDOWN := 0.9      # segundos entre golpes da espada, sem melhorias
 const SWORD_SPEED_STEP := 0.25        # cada melhoria de espada aumenta a velocidade em 25%
@@ -350,12 +347,6 @@ func buy_ability(id: String) -> bool:
 	match id:
 		"magnet":
 			pickup_bonus += MAGNET_BONUS
-		"plating":
-			run_agi += 2
-		"blade":
-			run_force += 2
-		"engine":
-			speed_bonus += ENGINE_BONUS
 	message.emit("%s adquirido!" % data["name"])
 	changed.emit()
 	return true
@@ -391,16 +382,6 @@ func _find_ability(id: String) -> Dictionary:
 		if ability["id"] == id:
 			return ability
 	return {}
-
-
-func repair() -> bool:
-	if orbs < REPAIR_COST:
-		message.emit("Orbes insuficientes para reparar.")
-		return false
-	orbs -= REPAIR_COST
-	hp = minf(max_hp(), hp + REPAIR_HP)
-	changed.emit()
-	return true
 
 
 # ---------- Meta-progressão ----------

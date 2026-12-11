@@ -315,11 +315,6 @@ func _show_workshop() -> void:
 		pb.disabled = level > 0 or GameState.orbs < int(power["cost"])
 		pb.pressed.connect(_on_buy_power.bind(id))
 
-	_add_label(col, "Suprimentos", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	var repair := _add_button(col, "Reparar +%d de vida  —  %d orbes" % [int(GameState.REPAIR_HP), GameState.REPAIR_COST])
-	repair.disabled = GameState.orbs < GameState.REPAIR_COST
-	repair.pressed.connect(_on_repair)
-
 	var back_to_run := _add_button(col, "Voltar à batalha")
 	back_to_run.pressed.connect(GameState.close_workshop)
 
@@ -333,11 +328,6 @@ func _on_buy_ability(id: String) -> void:
 
 func _on_buy_power(id: String) -> void:
 	GameState.buy_power(id)
-	_show_workshop()
-
-
-func _on_repair() -> void:
-	GameState.repair()
 	_show_workshop()
 
 

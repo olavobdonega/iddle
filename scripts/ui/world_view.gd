@@ -16,12 +16,14 @@ const STEP_RATE := TAU / 96.0          # fase da passada por pixel andado: um ci
 const STRIDE_BLEND := 10.0             # rapidez para entrar e sair da animação de caminhada
 const PICKUP_BASE := 34.0
 const CONTACT_RANGE := 44.0
-const ENEMY_ATTACK_COOLDOWN := 1.0
+const ENEMY_ATTACK_COOLDOWN := 1.3    # segundos entre dois ataques do mesmo inimigo
+const HURT_GRACE := 0.6               # segundos de invulnerabilidade depois de levar um golpe
+const ENEMY_RECOIL := 36.0             # recuo do inimigo depois de atacar (aparado ou não)
 const ENEMY_MIN_GAP := 26.0            # distância mínima entre um inimigo e o explorador
 const ENEMY_SPACING := 32.0            # distância mínima entre dois inimigos (evita que se empilhem)
-const ENEMY_SPEED_MIN := 60.0
-const ENEMY_SPEED_RANGE := 50.0
-const ENEMY_SPEED_GROWTH := 0.4        # inimigos que nascem no fim do bioma são 40% mais rápidos
+const ENEMY_SPEED := PLAYER_SPEED      # inimigos andam na velocidade do explorador sem melhorias
+const GOLDEN_ANGLE := 2.39996          # cada inimigo nasce girado desse ângulo em relação ao anterior
+const SPAWN_ANGLE_JITTER := 0.25       # variação aleatória do ângulo de nascimento, em radianos
 const FRONT_DOT := 0.5                 # cos(60°): golpes dentro desse cone são aparados pela espada
 const ENEMY_RADIUS := 18.0             # o golpe acerta se a lâmina tocar qualquer parte do corpo
 const SWORD_IMPACT_PHASE := 0.5
@@ -51,13 +53,14 @@ const SAP_CAP := 3
 const SAP_INTERVAL := 30.0
 const DROP_LIFE := 30.0                # itens soltos por inimigos somem se não forem coletados a tempo
 const ORB_DROP_CHANCE := 0.05          # chance de um inimigo também soltar um orbe
-const ENEMIES_START := 12              # inimigos vivos ao mesmo tempo no início do bioma
+const ENEMIES_START := 6               # inimigos vivos ao mesmo tempo no início do bioma
 const ENEMIES_END := 120               # e no fim
 const SPAWN_INTERVAL_START := 1.4
 const SPAWN_INTERVAL_END := 0.5
 const SPAWN_BATCH_START := 2           # inimigos que nascem juntos a cada intervalo
 const SPAWN_BATCH_END := 6
 const ENEMY_POWER_END := 2.2           # hp e ataque dos inimigos no fim do bioma, em relação ao início
+const ENEMY_ATK_START := 0.6           # no começo os golpes doem menos: inimigos tão rápidos quanto o explorador alcançam sempre
 
 var _warrior := WARRIOR_SPRITE.new()
 var _step_phase := 0.0
@@ -74,6 +77,7 @@ var _items: Array[Dictionary] = []      # {kind: "crystal"|"sap"|"orb", pos, lif
 var _enemies: Array[Dictionary] = []    # {data, pos, hp, max_hp, speed, cd, color, alive}
 var _rng := RandomNumberGenerator.new()
 var _spawn_timer := 0.0
+var _next_spawn_angle := 0.0
 var _crystal_timer := 0.0
 var _sap_timer := 0.0
 var _sword_timer := 0.0
@@ -83,6 +87,7 @@ var _swing_angle := 0.0
 var _reinforcement_spawned := false
 var _show_attack_debug := false
 var _hit_flash := 0.0
+var _hurt_grace := 0.0
 var _power_timer := {}                  # id do poder -> segundos até o próximo disparo
 var _projectiles: Array[Dictionary] = []  # lança de cristal: {pos, vel, dmg, life}
 var _pulses: Array[Dictionary] = []     # anel da onda de choque: {pos, radius, t}
@@ -140,6 +145,7 @@ func _build_floor(index: int) -> void:
 		_spawn_item("sap", _random_point(), -1.0)
 
 	_enemies.clear()
+	_next_spawn_angle = _rng.randf() * TAU
 	for i in ENEMIES_START:
 		_spawn_enemy()
 
@@ -163,8 +169,8 @@ func _spawn_enemy() -> void:
 		"pos": _far_point(),
 		"hp": hp,
 		"max_hp": hp,
-		"atk": float(data["atk"]) * power,
-		"speed": (ENEMY_SPEED_MIN + _rng.randf() * ENEMY_SPEED_RANGE) * (1.0 + ENEMY_SPEED_GROWTH * GameState.biome_progress()),
+		"atk": float(data["atk"]) * lerpf(ENEMY_ATK_START, ENEMY_POWER_END, GameState.biome_progress()),
+		"speed": ENEMY_SPEED,
 		"cd": _rng.randf_range(0.0, ENEMY_ATTACK_COOLDOWN),
 		"color": Color("#8796ad") if data == reinforcement else Color(Palette.CREATURE_COLORS[GameState.floor_index]),
 		"alive": true,
@@ -190,12 +196,16 @@ func _random_point() -> Vector2:
 	)
 
 
-# Ponto fora da tela, ao redor do explorador, para os inimigos chegarem logo de várias direções.
+# Ponto fora da tela, ao redor do explorador. O ângulo gira pelo ângulo de ouro a cada inimigo,
+# então os nascimentos se espalham por todos os lados em vez de se concentrarem num só.
 func _far_point() -> Vector2:
 	var p := _random_point()
+	var base := _next_spawn_angle
+	_next_spawn_angle = fposmod(_next_spawn_angle + GOLDEN_ANGLE, TAU)
 	for i in 12:
 		var dist := _rng.randf_range(SPAWN_RING_MIN, SPAWN_RING_MAX)
-		p = _player_pos + Vector2.from_angle(_rng.randf() * TAU) * dist
+		var angle := base + _rng.randf_range(-SPAWN_ANGLE_JITTER, SPAWN_ANGLE_JITTER) + PI * 0.25 * i
+		p = _player_pos + Vector2.from_angle(angle) * dist
 		if Rect2(Vector2.ZERO, WORLD_SIZE).grow(-EDGE_MARGIN).has_point(p):
 			return p
 	return _clamp_world(p)
@@ -261,6 +271,7 @@ func _process(delta: float) -> void:
 	_update_spawns(delta)
 	_update_enemies(delta)
 	_hit_flash = maxf(0.0, _hit_flash - delta)
+	_hurt_grace = maxf(0.0, _hurt_grace - delta)
 	_update_camera()
 	queue_redraw()
 
@@ -598,11 +609,17 @@ func _separate_enemies() -> void:
 					b["pos"] = b["pos"] + push
 
 
+# Depois de atacar, o inimigo recua. Com a mesma velocidade do explorador, quem continua andando
+# mantém os perseguidores afastados; quem para é alcançado de novo.
 func _enemy_attack(e: Dictionary) -> void:
 	e["cd"] = ENEMY_ATTACK_COOLDOWN
 	var to_enemy: Vector2 = (e["pos"] - _player_pos).normalized()
+	e["pos"] = _clamp_world((e["pos"] as Vector2) + to_enemy * ENEMY_RECOIL)
 	if _facing_dir.dot(to_enemy) >= FRONT_DOT:
 		return  # aparado pela espada
+	if _hurt_grace > 0.0:
+		return  # ainda se recuperando do último golpe
+	_hurt_grace = HURT_GRACE
 	var dmg := maxf(1.0, float(e["atk"]) - GameState.player_def())
 	_hit_flash = 0.2
 	GameState.damage_player(dmg)

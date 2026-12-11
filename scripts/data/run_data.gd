@@ -11,12 +11,9 @@ const REINFORCEMENT_PROGRESS := 0.2
 const WAVE_REWARD_ORBS := 40
 const META_MAX := 5
 
-# Habilidades compradas na loja com orbes (permanentes durante a run).
+# Habilidades compradas na loja com orbes (valem até o fim da run). A loja vende também os poderes.
 const ABILITIES := [
 	{"id": "magnet", "name": "Imã de cristais", "cost": 40, "desc": "Coleta cristais e itens de mais longe"},
-	{"id": "plating", "name": "Carapaça", "cost": 60, "desc": "+2 de Agilidade nesta run"},
-	{"id": "blade", "name": "Lâmina afiada", "cost": 60, "desc": "+2 de Força nesta run"},
-	{"id": "engine", "name": "Motor auxiliar", "cost": 50, "desc": "+25% de velocidade de movimento"},
 ]
 
 # Melhorias oferecidas nas escolhas de 3 cartas ao subir de nível.
