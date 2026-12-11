@@ -49,7 +49,6 @@ const SPAWN_BATCH_END := 3
 var _warrior := WARRIOR_SPRITE.new()
 var _step_phase := 0.0
 var _stride := 0.0                      # 0 parado, 1 andando (suavizado)
-var _anim_time := 0.0
 var _crystal_tex: Texture2D
 var _player_pos := SPAWN_POINT
 var _facing_dir := Vector2.RIGHT
@@ -240,7 +239,6 @@ func _process(delta: float) -> void:
 	_update_spawns(delta)
 	_update_enemies(delta)
 	_hit_flash = maxf(0.0, _hit_flash - delta)
-	_anim_time += delta
 	_update_camera()
 	queue_redraw()
 
@@ -281,13 +279,13 @@ func _facing_angle() -> float:
 
 # Estado da animação do guerreiro (passada, caminhada, golpe e respiração).
 func _anim() -> Dictionary:
-	return _warrior.make_anim(_step_phase, _stride, _swing_t, _anim_time)
+	return _warrior.make_anim(_step_phase, _stride, _swing_t)
 
 
 # A espada gira em torno da mão do explorador: rastro, lâmina e área de acerto partem do mesmo ponto.
 # A mão acompanha a animação do tronco, então o acerto segue o que aparece na tela.
 func _sword_pivot() -> Vector2:
-	return _player_pos + _warrior.grip_offset(_facing_angle(), _anim())
+	return _player_pos + _warrior.grip_offset(_facing_angle())
 
 
 # A espada golpeia automaticamente na direção em que o explorador está virado.
@@ -514,26 +512,10 @@ func _draw_enemy(e: Dictionary) -> void:
 
 func _draw_player() -> void:
 	draw_circle(_player_pos, 18.0, Color(0, 0, 0, 0.3))
-	var swing_angle := _swing_angle - _half_arc() + _swing_t * _half_arc() * 2.0
-	if _swing_t >= 0.0:
-		_draw_sword_trail(swing_angle)
 	var tint := Color(1, 0.45, 0.45, 1) if _hit_flash > 0.0 else Color.WHITE
 	var feet := _player_pos - _camera
-	_warrior.draw(self, feet, _facing_angle(), swing_angle, _anim(), _reach(), tint)
+	_warrior.draw(self, feet, _facing_angle(), _anim(), tint)
 	draw_set_transform(-_camera)
-
-
-func _draw_sword_trail(current: float) -> void:
-	if _swing_t <= 0.0:
-		return
-	var pivot := _sword_pivot()
-	var start := _swing_angle - _half_arc()
-	var trail := PackedVector2Array([pivot])
-	const STEPS := 32
-	for i in STEPS + 1:
-		var angle := lerpf(start, current, float(i) / STEPS)
-		trail.append(pivot + Vector2.from_angle(angle) * _reach())
-	draw_colored_polygon(trail, Color(1, 1, 1, 0.14))
 
 
 func _draw_attack_debug() -> void:
