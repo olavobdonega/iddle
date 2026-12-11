@@ -107,11 +107,12 @@ func _build_base() -> void:
 	_base.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_base)
 
-	var bg := ColorRect.new()
+	var bg := Control.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color("#1a1d26")
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_base.add_child(bg)
+	bg.draw.connect(func() -> void: _draw_menu_space(bg))
+	bg.resized.connect(bg.queue_redraw)
 
 	var scroll := ScrollContainer.new()
 	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
@@ -120,33 +121,112 @@ func _build_base() -> void:
 
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 18)
+	col.add_theme_constant_override("separation", 16)
 	scroll.add_child(col)
 
-	var title := _add_label(col, "ORIN KAPPA", 52, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
-	title.custom_minimum_size = Vector2(0, 90)
-	title.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_base_stats = _add_label(col, "", 28, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-	_base_last = _add_label(col, "", 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	var title := _add_label(col, "IDDLE", 78, Color("#c9f6ff"), HORIZONTAL_ALIGNMENT_CENTER)
+	title.add_theme_color_override("font_outline_color", Color("#2268aa"))
+	title.add_theme_constant_override("outline_size", 8)
+	_add_label(col, "O R I N   K A P P A", 24, Color("#9cbcff"), HORIZONTAL_ALIGNMENT_CENTER)
 
-	var start := Button.new()
-	start.text = "Iniciar run"
-	start.custom_minimum_size = Vector2(0, 140)
-	start.add_theme_font_size_override("font_size", 44)
-	start.add_theme_color_override("font_color", Color("#1a1205"))
-	start.add_theme_color_override("font_hover_color", Color("#1a1205"))
-	start.add_theme_stylebox_override("normal", _box(Color("#e0a030"), 24))
-	start.add_theme_stylebox_override("hover", _box(Color("#f0b540"), 24))
+	var hero := TextureRect.new()
+	var atlas := AtlasTexture.new()
+	atlas.atlas = preload("res://assets/sprites/warrior_walk.png")
+	atlas.region = Rect2(0, 0, 248, 288)
+	hero.texture = atlas
+	hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(hero)
+	var fit_hero := func() -> void:
+		hero.custom_minimum_size.y = clampf(_base.size.y * 0.29, 160.0, 420.0)
+	_base.resized.connect(fit_hero)
+	fit_hero.call()
+
+	_base_stats = _add_label(col, "", 24, Color("#bceeff"), HORIZONTAL_ALIGNMENT_CENTER)
+	var start := _menu_button(col, "▶  JOGAR", true)
 	start.pressed.connect(GameState.start_run)
-	col.add_child(start)
 
-	var playtest := _add_button(col, "Playtest de 4 min (não guarda orbes nem compras)")
-	playtest.pressed.connect(GameState.start_run.bind(true))
-
-	_add_label(col, "Melhorias permanentes (valem em todas as runs)", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	var upgrades := _menu_button(col, "Melhorias permanentes")
+	var details := VBoxContainer.new()
+	details.add_theme_constant_override("separation", 12)
+	details.visible = false
+	col.add_child(details)
 	_base_meta = VBoxContainer.new()
 	_base_meta.add_theme_constant_override("separation", 12)
-	col.add_child(_base_meta)
+	details.add_child(_base_meta)
+	upgrades.pressed.connect(func() -> void:
+		details.visible = not details.visible
+		if details.visible:
+			_rebuild_meta()
+	)
+
+	var history := _menu_button(col, "Progresso da exploração")
+	_base_last = _add_label(col, "", 24, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	_base_last.visible = false
+	history.pressed.connect(func() -> void: _base_last.visible = not _base_last.visible)
+
+	var playtest := _menu_button(col, "Playtest • 4 min")
+	playtest.pressed.connect(GameState.start_run.bind(true))
+	_add_label(col, "Playtest sem salvar orbes ou compras", 20, Color("#a7b5d7"), HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _menu_button(parent: Control, caption: String, primary: bool = false) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size = Vector2(0, 112 if primary else 82)
+	button.add_theme_font_size_override("font_size", 42 if primary else 29)
+	button.add_theme_color_override("font_color", Color("#e5faff"))
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var fill := Color("#073a50") if primary else Color("#111b35")
+		if state == "hover" or state == "pressed":
+			fill = fill.lightened(0.15)
+		var style := _box(fill, 18)
+		style.set_border_width_all(3 if primary else 2)
+		style.border_color = Color("#39eaff") if primary else Color("#687be0")
+		style.shadow_color = Color(0.12, 0.65, 1.0, 0.35)
+		style.shadow_size = 9 if primary else 4
+		button.add_theme_stylebox_override(state, style)
+	parent.add_child(button)
+	return button
+
+
+func _draw_menu_space(canvas: Control) -> void:
+	var w := canvas.size.x
+	var h := canvas.size.y
+	if w <= 0.0 or h <= 0.0:
+		return
+	for i in range(64):
+		var f := float(i) / 63.0
+		var shade := Color("#071026").lerp(Color("#302052"), sin(f * PI))
+		canvas.draw_rect(Rect2(0, h * float(i) / 64.0, w, h / 64.0 + 1.0), shade)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 417
+	for i in range(95):
+		var p := Vector2(rng.randf() * w, rng.randf() * h * 0.65)
+		canvas.draw_circle(p, rng.randf_range(0.7, 2.2), Color(0.65, 0.83, 1.0, rng.randf_range(0.25, 0.85)))
+	var planet := Vector2(w * 0.84, h * 0.25)
+	var radius := w * 0.31
+	for i in range(6):
+		canvas.draw_circle(planet, radius + float(6 - i) * 5.0, Color(0.19, 0.45, 0.95, 0.035))
+	canvas.draw_circle(planet, radius, Color("#346ab4"))
+	canvas.draw_circle(planet + Vector2(radius * 0.13, radius * 0.10), radius * 0.88, Color("#172c66"))
+	canvas.draw_arc(planet, radius, 2.8, 5.2, 64, Color("#83dfff"), 3.0, true)
+	for layer in range(3):
+		var points := PackedVector2Array([Vector2(0, h)])
+		for i in range(13):
+			var x := w * float(i) / 12.0
+			var y := h * (0.42 + float(layer) * 0.10) - rng.randf_range(0.0, h * 0.10)
+			points.append(Vector2(x, y))
+		points.append(Vector2(w, h))
+		canvas.draw_colored_polygon(points, Color("#302950").darkened(float(layer) * 0.23))
+	for i in range(12):
+		var x := rng.randf_range(0.0, w)
+		var y := rng.randf_range(h * 0.57, h * 0.95)
+		var k := rng.randf_range(12.0, 35.0)
+		var p := Vector2(x, y)
+		canvas.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -k), p + Vector2(k * 0.32, -k * 0.25), p + Vector2(k * 0.15, k * 0.4), p + Vector2(-k * 0.25, 0)]), Color("#8051c9"))
+		canvas.draw_line(p + Vector2(0, -k), p + Vector2(k * 0.15, k * 0.4), Color("#d5a4ff"), 1.5, true)
 
 
 func _show_base() -> void:
