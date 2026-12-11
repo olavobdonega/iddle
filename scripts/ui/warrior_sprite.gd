@@ -6,9 +6,15 @@ extends RefCounted
 # (preparação, avanço, torção do tronco acompanhando a lâmina). Parado, ele respira.
 
 const ATLAS := preload("res://assets/sprites/warrior.png")
+const WALK_ATLAS := preload("res://assets/sprites/warrior_walk.png")
 const SWORD := preload("res://assets/sprites/warrior_sword.svg")
 const FRAME_SIZE := Vector2(250.0, 281.0)
 const BODY_SCALE := 0.40
+# Folha de caminhada: 8 linhas (direções, mesma ordem de FEET) x 7 quadros. Cada quadro tem os pés em WALK_FEET.
+const WALK_CELL := Vector2(248.0, 288.0)
+const WALK_FEET := Vector2(124.0, 250.0)
+const WALK_FRAMES := 7
+const WALK_SCALE := 0.47
 const SWORD_DRAW_SIZE := Vector2(59.0, 15.7)
 const SWORD_GRIP := Vector2(8.4, 7.85)
 const SWORD_BLADE_LENGTH := 59.0 - 8.4   # distância do cabo até a ponta, sem escala
@@ -76,6 +82,10 @@ func draw(
 	canvas: CanvasItem, feet: Vector2, facing: float, swing_angle: float,
 	anim: Dictionary, blade_length: float, tint: Color
 ) -> void:
+	# Fora do golpe, usa a folha de caminhada: a espada já está desenhada nos quadros.
+	if float(anim["swing"]) < 0.0:
+		_draw_walk(canvas, feet, facing, anim, tint)
+		return
 	var pose := pose_index(facing)
 	var rig := _rig(facing, anim)
 	var torso: Transform2D = rig["torso"]
@@ -109,6 +119,18 @@ func draw(
 	if not sword_behind:
 		_draw_blade(canvas, grip, angle, blade_length, tint)
 	canvas.draw_set_transform(Vector2.ZERO)
+
+
+# Quadro da caminhada: parado mostra o primeiro quadro; andando, a passada percorre os quadros.
+func _draw_walk(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, tint: Color) -> void:
+	var pose := pose_index(facing)
+	var frame := 0
+	if float(anim["stride"]) >= 0.05:
+		frame = floori(fposmod(float(anim["step"]), TAU) / TAU * WALK_FRAMES) % WALK_FRAMES
+	var source := Rect2(Vector2(frame, pose) * WALK_CELL, WALK_CELL)
+	var dest := Rect2(feet - WALK_FEET * WALK_SCALE, WALK_CELL * WALK_SCALE)
+	canvas.draw_set_transform(Vector2.ZERO)
+	canvas.draw_texture_rect_region(WALK_ATLAS, dest, source, tint)
 
 
 # Desenha um pedaço da folha com a transformação dada. As coordenadas locais têm origem nos pés.
