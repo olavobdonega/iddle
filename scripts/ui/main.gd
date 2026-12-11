@@ -1,7 +1,7 @@
 extends Control
 
-# Interface do roguelike: tela base com meta-progressão, HUD do bioma (tempo, orbes, XP),
-# escolha de melhoria ao subir de nível, loja de habilidades acessada durante a run, e resumo da run.
+# Interface do roguelike: tela base com as melhorias permanentes (orbes), HUD do bioma (tempo, orbes, XP),
+# escolha de poder ao subir de nível, loja de melhorias acessada durante a run, e resumo da run.
 
 const GOLD := Color("#f2c14e")
 const TEXT := Color("#eef0f5")
@@ -33,6 +33,8 @@ var _hud_box: VBoxContainer
 var _toast: Label
 var _toast_tween: Tween
 
+var _shop_status: Label
+var _shop_list: VBoxContainer
 var _upgrade: Dictionary = {}
 var _workshop: Dictionary = {}
 var _end: Dictionary = {}
@@ -138,10 +140,10 @@ func _build_base() -> void:
 	start.pressed.connect(GameState.start_run)
 	col.add_child(start)
 
-	var playtest := _add_button(col, "Playtest de 4 min (sem fragmentos)")
+	var playtest := _add_button(col, "Playtest de 4 min (não guarda orbes nem compras)")
 	playtest.pressed.connect(GameState.start_run.bind(true))
 
-	_add_label(col, "Melhorias permanentes", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Melhorias permanentes (valem em todas as runs)", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	_base_meta = VBoxContainer.new()
 	_base_meta.add_theme_constant_override("separation", 12)
 	col.add_child(_base_meta)
@@ -157,20 +159,22 @@ func _show_base() -> void:
 
 
 func _rebuild_meta() -> void:
-	_clear(_base_meta)
-	for upgrade in RunData.META_UPGRADES:
+	_fill_upgrades(_base_meta, _rebuild_meta)
+
+
+# Botões das melhorias permanentes, usados na base e na loja da run. "after_buy" redesenha a tela.
+func _fill_upgrades(parent: Control, after_buy: Callable) -> void:
+	_clear(parent)
+	for upgrade in RunData.UPGRADES:
 		var id: String = upgrade["id"]
-		var owned := int(GameState.meta[id])
-		var b := _add_button(_base_meta, "%s (%d/%d): %s\n%d fragmento(s)" % [
-			upgrade["name"], owned, RunData.META_MAX, upgrade["desc"], GameState.meta_cost(id),
-		])
-		b.disabled = owned >= RunData.META_MAX or GameState.fragments < GameState.meta_cost(id)
-		b.pressed.connect(_on_buy_meta.bind(id))
-
-
-func _on_buy_meta(id: String) -> void:
-	GameState.buy_meta(id)
-	_rebuild_meta()
+		var lvl := GameState.upgrade_level(id)
+		var maxed := GameState.upgrade_maxed(id)
+		var price := "nível máximo" if maxed else "%d orbes" % GameState.upgrade_cost(id)
+		var b := _add_button(parent, "%s (%d/%d): %s\n%s" % [upgrade["name"], lvl, int(upgrade["max"]), upgrade["desc"], price])
+		b.disabled = maxed or GameState.orbs < GameState.upgrade_cost(id)
+		b.pressed.connect(func() -> void:
+			GameState.buy_upgrade(id)
+			after_buy.call())
 
 
 # ---------- Run ----------
@@ -305,11 +309,11 @@ func _open_overlay(ov: Dictionary) -> void:
 	frame.modulate.a = 1.0
 
 
-# Escolha de 3 cartas ao subir de nível.
+# Escolha de poder (novo ou próximo nível) ao subir de nível.
 func _show_upgrades(options: Array) -> void:
 	var col: VBoxContainer = _upgrade["col"]
 	_clear(col)
-	_add_label(col, "Nível %d: escolha uma melhoria" % GameState.level, 34, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Nível %d: escolha um poder" % GameState.level, 34, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	for opt in options:
 		var b := _add_button(col, "%s\n%s" % [opt["name"], opt["desc"]])
 		b.pressed.connect(_on_pick_upgrade.bind(opt["id"]))
@@ -329,43 +333,26 @@ func _show_workshop() -> void:
 	var col: VBoxContainer = _workshop["col"]
 	_clear(col)
 	_add_label(col, "Loja", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	_add_label(col, "Orbes: %d    Vida: %d/%d" % [GameState.orbs, int(GameState.hp), int(GameState.max_hp())],
-		28, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
-
-	_add_label(col, "Habilidades", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	for ability in RunData.ABILITIES:
-		var id: String = ability["id"]
-		var owned := GameState.owned_abilities.has(id)
-		var text := "%s — %s\n%d orbes%s" % [
-			ability["name"], ability["desc"], int(ability["cost"]), "  (adquirida)" if owned else ""]
-		var b := _add_button(col, text)
-		b.disabled = owned or GameState.orbs < int(ability["cost"])
-		b.pressed.connect(_on_buy_ability.bind(id))
-
-	_add_label(col, "Poderes", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	for power in RunData.POWERS:
-		var id: String = power["id"]
-		var level := int(GameState.owned_powers.get(id, 0))
-		var text := "%s — %s\n%s" % [power["name"], power["desc"],
-			"adquirido, nível %d de %d" % [level, RunData.POWER_MAX_LEVEL] if level > 0 else "%d orbes" % int(power["cost"])]
-		var pb := _add_button(col, text)
-		pb.disabled = level > 0 or GameState.orbs < int(power["cost"])
-		pb.pressed.connect(_on_buy_power.bind(id))
+	_add_label(col, "Orbes ficam guardados entre as runs. Os poderes vêm dos níveis (cristais).",
+		24, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	_shop_status = _add_label(col, "", 28, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 
 	var back_to_run := _add_button(col, "Voltar à batalha")
 	back_to_run.pressed.connect(GameState.close_workshop)
 
+	_add_label(col, "Melhorias permanentes", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_shop_list = VBoxContainer.new()
+	_shop_list.add_theme_constant_override("separation", 12)
+	col.add_child(_shop_list)
+	_refresh_shop()
+
 	_open_overlay(_workshop)
 
 
-func _on_buy_ability(id: String) -> void:
-	GameState.buy_ability(id)
-	_show_workshop()
-
-
-func _on_buy_power(id: String) -> void:
-	GameState.buy_power(id)
-	_show_workshop()
+# Comprar atualiza só a lista e o saldo, sem fechar a janela nem voltar a rolagem ao topo.
+func _refresh_shop() -> void:
+	_shop_status.text = "Orbes: %d    Vida: %d/%d" % [GameState.orbs, int(GameState.hp), int(GameState.max_hp())]
+	_fill_upgrades(_shop_list, _refresh_shop)
 
 
 func _hide_workshop() -> void:
@@ -379,8 +366,9 @@ func _on_run_ended(summary: Dictionary) -> void:
 	_add_label(col, title, 44, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
 	var reason: String = REASON_TEXT.get(summary["reason"], "")
 	_add_label(col, reason, 30, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-	_add_label(col, "Biomas concluídos: %d\nCriaturas derrotadas: %d\nNível alcançado: %d\n\nFragmentos ganhos: %d" % [
-		summary["floors"], summary["kills"], summary["level"], summary["earned"],
+	_add_label(col, "Biomas concluídos: %d\nCriaturas derrotadas: %d\nNível alcançado: %d\n\nOrbes coletados: %d%s" % [
+		summary["floors"], summary["kills"], summary["level"], summary["orbs"],
+		" (playtest: não guardados)" if GameState.playtest_run else "",
 	], 30, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	var back := _add_button(col, "Voltar à base")
 	back.pressed.connect(_show_base)
@@ -405,26 +393,20 @@ func _refresh() -> void:
 		GameState.sword_level + 1,
 	]
 
-	_base_stats.text = "Fragmentos: %d    Melhor bioma: %d    Runs: %d" % [
-		GameState.fragments,
+	_base_stats.text = "Orbes: %d    Melhor bioma: %d    Runs: %d" % [
+		GameState.orbs,
 		GameState.best_floor,
 		GameState.runs_played,
 	]
-	if not GameState.unlocked_powers.is_empty():
-		var names: Array[String] = []
-		for power in RunData.POWERS:
-			if GameState.unlocked_powers.has(power["id"]):
-				names.append(power["name"])
-		_base_stats.text += "\nPoderes: " + ", ".join(names)
 
 	if GameState.last_summary.is_empty():
 		_base_last.text = "Nenhuma run concluída ainda."
 	else:
 		var s: Dictionary = GameState.last_summary
-		_base_last.text = "Última run: %s. Criaturas %d, +%d fragmentos." % [
+		_base_last.text = "Última run: %s. Criaturas %d, +%d orbes." % [
 			"vitória" if s["victory"] else "derrota",
 			int(s["kills"]),
-			int(s["earned"]),
+			int(s.get("orbs", 0)),
 		]
 
 

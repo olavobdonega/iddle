@@ -49,6 +49,10 @@ const ORBITAL_RADIUS := 74.0
 const ORBITAL_SPEED := 2.6
 const ORBITAL_BLADE := 10.0
 const ORBITAL_HIT_COOLDOWN := 0.6
+const RAIO_COOLDOWN := 2.0
+const RAIO_RANGE := 300.0              # alcance do primeiro alvo
+const RAIO_JUMP := 140.0               # distância máxima de cada salto entre criaturas
+const RAIO_FLASH := 0.18               # tempo que o raio fica visível
 const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, em segundos
 const SPAWN_RING_MIN := 700.0          # inimigos nascem num anel logo fora da tela, ao redor do explorador
 const SPAWN_RING_MAX := 950.0
@@ -104,6 +108,7 @@ var _hurt_grace := 0.0
 var _power_timer := {}                  # id do poder -> segundos até o próximo disparo
 var _projectiles: Array[Dictionary] = []  # lança de cristal: {pos, vel, dmg, life}
 var _pulses: Array[Dictionary] = []     # anel da onda de choque: {pos, radius, t}
+var _bolts: Array[Dictionary] = []      # raio em cadeia: {points, t}
 var _orbit_angle := 0.0
 var _ready_to_play := false
 
@@ -149,6 +154,7 @@ func _build_floor(index: int) -> void:
 	_power_timer.clear()
 	_projectiles.clear()
 	_pulses.clear()
+	_bolts.clear()
 	_orbit_angle = 0.0
 
 	_items.clear()
@@ -418,6 +424,16 @@ func _update_powers(delta: float) -> void:
 	if owned.has("orbital"):
 		_hit_orbitals(int(owned["orbital"]), atk, delta)
 
+	if owned.has("raio"):
+		_power_timer["raio"] = float(_power_timer.get("raio", 0.0)) - delta
+		if _power_timer["raio"] <= 0.0:
+			_power_timer["raio"] = RAIO_COOLDOWN if _fire_raio(int(owned["raio"]), atk) else 0.2
+
+	for i in range(_bolts.size() - 1, -1, -1):
+		_bolts[i]["t"] = float(_bolts[i]["t"]) - delta
+		if float(_bolts[i]["t"]) <= 0.0:
+			_bolts.remove_at(i)
+
 	for i in range(_pulses.size() - 1, -1, -1):
 		_pulses[i]["t"] = float(_pulses[i]["t"]) + delta
 		if float(_pulses[i]["t"]) >= ONDA_PULSE_TIME:
@@ -481,6 +497,38 @@ func _update_projectiles(delta: float) -> void:
 			_projectiles.remove_at(i)
 
 
+# Raio em cadeia: acerta a criatura mais próxima e salta para as vizinhas (mais saltos a cada nível).
+# Devolve false se não há ninguém ao alcance.
+func _fire_raio(lvl: int, atk: float) -> bool:
+	var dmg := atk * (0.7 + 0.15 * lvl)
+	var points := PackedVector2Array([_player_pos])
+	var hit: Array[Dictionary] = []
+	var from := _player_pos
+	var reach := RAIO_RANGE
+	for jump in 2 + lvl:
+		var target: Dictionary = {}
+		var best := reach
+		for e in _enemies:
+			if not e["alive"] or hit.has(e):
+				continue
+			var d := (e["pos"] as Vector2).distance_to(from)
+			if d <= best:
+				best = d
+				target = e
+		if target.is_empty():
+			break
+		hit.append(target)
+		from = target["pos"]
+		points.append(from)
+		reach = RAIO_JUMP
+	if hit.is_empty():
+		return false
+	for e in hit:
+		_power_damage(e, dmg)
+	_bolts.append({"points": points, "t": RAIO_FLASH})
+	return true
+
+
 # Lâminas orbitais: quantidade e dano crescem com o nível. Cada criatura é cortada de novo só depois de um tempo.
 func _hit_orbitals(lvl: int, atk: float, delta: float) -> void:
 	var blades := 1 + lvl
@@ -507,6 +555,20 @@ func _draw_powers() -> void:
 		var pos: Vector2 = p["pos"]
 		draw_circle(pos, PROJECTILE_HIT * 0.6, Color(0.6, 0.9, 1.0, 0.35))
 		draw_circle(pos, 6.0, Color("#eaffff"))
+	for bolt in _bolts:
+		var pts: PackedVector2Array = bolt["points"]
+		var alpha := float(bolt["t"]) / RAIO_FLASH
+		for i in pts.size() - 1:
+			# Segmento em zigue-zague entre dois alvos.
+			var a := pts[i]
+			var b := pts[i + 1]
+			var normal := (b - a).orthogonal().normalized()
+			var zig := PackedVector2Array([a])
+			for k in range(1, 4):
+				zig.append(a.lerp(b, k / 4.0) + normal * _rng.randf_range(-10.0, 10.0))
+			zig.append(b)
+			draw_polyline(zig, Color(0.75, 0.85, 1.0, alpha * 0.5), 7.0)
+			draw_polyline(zig, Color(1, 1, 1, alpha), 2.5)
 	var owned := GameState.owned_powers
 	if owned.has("orbital"):
 		var blades := 1 + int(owned["orbital"])

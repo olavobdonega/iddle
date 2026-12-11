@@ -1,8 +1,9 @@
 extends Node
 
-# Estado do roguelike. Meta-progressão (fragmentos e melhorias permanentes) é salva;
-# a run atual é volátil. O bioma é vencido sobrevivendo até o tempo acabar.
-# Criaturas derrotadas soltam cristais (que dão XP da run) e, às vezes, orbes (moeda da loja).
+# Estado do roguelike. Orbes e melhorias permanentes são salvos; a run atual é volátil.
+# O bioma é vencido sobrevivendo até o tempo acabar.
+# Criaturas derrotadas soltam cristais (XP da run: cada nível escolhe ou melhora um poder, só nesta run)
+# e, às vezes, orbes (guardados entre as runs: compram melhorias permanentes).
 
 signal changed
 signal message(text: String)
@@ -25,20 +26,23 @@ const XP_SCALE := 0.6
 const XP_GROWTH := 2.5
 const LEVEL_OFFER_GAP := 12.0  # segundos mínimos entre duas telas de melhoria nos níveis altos; extras esperam na fila
 const LEVEL_OFFER_GAP_STEP := 2.0  # o intervalo cresce 2 s por nível depois do 3º, até LEVEL_OFFER_GAP
-const FRAGMENT_KILLS := 40  # criaturas derrotadas por fragmento ganho
-const META_BASE_COST := 2
-const START_ORBS_BONUS := 30
-const MAGNET_BONUS := 60.0
+const FRAGMENT_ORBS := 5   # saves antigos: cada fragmento vira 5 orbes
+const MAGNET_BONUS := 40.0
+const REACH_STEP := 18.0
+const ARC_STEP := 15.0     # graus
+const STRIDE_STEP := 0.15
+const ARMOR_STEP := 2.0
+const REGEN_STEP := 0.5
+const LIFESTEAL_STEP := 5.0
 const SWORD_BASE_COOLDOWN := 0.9      # segundos entre golpes da espada, sem melhorias
 const SWORD_SPEED_STEP := 0.25        # cada melhoria de espada aumenta a velocidade em 25%
 
-# Meta-progressão (salva)
-var fragments := 0
+# Progresso salvo
+var orbs := 0                       # moeda guardada entre as runs
 var best_floor := 0
 var runs_played := 0
-var meta: Dictionary = {"force": 0, "vitality": 0, "agility": 0, "points": 0}
+var upgrades: Dictionary = {}       # id da melhoria permanente -> nível comprado
 var last_summary: Dictionary = {}
-var unlocked_powers: Array[String] = []  # poderes comprados na loja: ficam com o jogador em todas as runs
 
 # Run atual (não é salva)
 var run_active := false
@@ -48,7 +52,7 @@ var paused := false
 var floor_index := 0
 var floors_cleared := 0
 var kills := 0
-var orbs := 0              # moeda para comprar habilidades e reparar na loja
+var run_orbs := 0          # orbes coletados nesta run (para o resumo)
 var biome_duration: float = RunData.BIOME_TIME
 var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
@@ -69,9 +73,8 @@ var arc_bonus := 0.0        # abertura extra do golpe, em radianos
 var armor := 0.0            # defesa extra contra ataques
 var regen := 0.0            # vida recuperada por segundo
 var xp_per_crystal := 1     # XP por cristal coletado
-var owned_abilities: Array[String] = []
-var upgrade_counts: Dictionary = {}  # quantas vezes cada melhoria de nível foi escolhida nesta run
 var owned_powers: Dictionary = {}    # id do poder -> nível atual nesta run (1 a POWER_MAX_LEVEL)
+var _playtest_backup: Dictionary = {}  # o playtest não muda o progresso: orbes e melhorias voltam no fim
 
 var _save_timer := 0.0
 var _offer_cooldown := 0.0
@@ -120,7 +123,8 @@ func start_run(playtest := false) -> void:
 	floor_index = 0
 	floors_cleared = 0
 	kills = 0
-	orbs = int(meta["points"]) * START_ORBS_BONUS
+	run_orbs = 0
+	_playtest_backup = {"orbs": orbs, "upgrades": upgrades.duplicate()} if playtest_run else {}
 	biome_duration = RunData.PLAYTEST_TIME if playtest_run else RunData.BIOME_TIME
 	biome_time_left = biome_duration
 	level = 1
@@ -128,31 +132,14 @@ func start_run(playtest := false) -> void:
 	xp_need = xp_for_level(1)
 	pending_levels = 0
 	_offer_cooldown = 0.0
-	harvest_bonus = 0
-	lifesteal = 0.0
-	pickup_bonus = 0.0
-	speed_bonus = 0.0
-	sword_level = 0
-	reach_bonus = 0.0
-	arc_bonus = 0.0
-	armor = 0.0
-	regen = 0.0
-	xp_per_crystal = 1
-	owned_abilities.clear()
-	upgrade_counts.clear()
-	# Poderes comprados em runs anteriores voltam no nível 1; os níveis sobem de novo durante a run.
 	owned_powers.clear()
-	for id in unlocked_powers:
-		owned_powers[id] = 1
-	run_force = 2 + int(meta["force"])
-	run_vit = 3 + int(meta["vitality"])
-	run_agi = 1 + int(meta["agility"])
+	_apply_permanent()
 	hp = max_hp()
 	if not playtest_run:
 		runs_played += 1
 	run_started.emit()
 	floor_changed.emit(floor_index)
-	message.emit("Bioma 1: sobreviva até o tempo acabar. Cristais dão XP.")
+	message.emit("Bioma 1: sobreviva até o tempo acabar. Cristais dão níveis e poderes.")
 	changed.emit()
 
 
@@ -161,21 +148,19 @@ func end_run(victory: bool, reason := "") -> void:
 		return
 	run_active = false
 	paused = true
-	var earned := floors_cleared * 2 + kills / FRAGMENT_KILLS
-	if victory:
-		earned += 5
-	if playtest_run:
-		earned = 0
 	var summary := {
 		"victory": victory,
 		"reason": reason,
 		"floors": floors_cleared,
 		"kills": kills,
 		"level": level,
-		"earned": earned,
+		"orbs": run_orbs,
 	}
-	if not playtest_run:
-		fragments += earned
+	if playtest_run:
+		orbs = int(_playtest_backup["orbs"])
+		upgrades = _playtest_backup["upgrades"]
+		_apply_permanent()
+	else:
 		best_floor = maxi(best_floor, floors_cleared)
 		last_summary = summary
 		save_game()
@@ -183,7 +168,7 @@ func end_run(victory: bool, reason := "") -> void:
 	changed.emit()
 
 
-# Abre a loja de habilidades. Pausa o mundo enquanto ela estiver aberta.
+# Abre a loja de melhorias permanentes. Pausa o mundo enquanto ela estiver aberta.
 func open_workshop() -> void:
 	if paused or not run_active:
 		return
@@ -212,9 +197,10 @@ func collect_sap() -> void:
 	changed.emit()
 
 
-# Orbe: moeda para comprar habilidades na loja.
+# Orbe: moeda guardada entre as runs, compra melhorias permanentes.
 func collect_orb() -> void:
 	orbs += 1 + harvest_bonus
+	run_orbs += 1 + harvest_bonus
 	changed.emit()
 
 
@@ -262,11 +248,10 @@ func _add_xp(amount: int) -> void:
 
 func _offer_upgrades() -> void:
 	paused = true
-	# Melhorias que já atingiram o limite de escolhas saem do sorteio.
-	var pool: Array = RunData.LEVEL_UPGRADES.filter(func(u: Dictionary) -> bool:
-		return int(upgrade_counts.get(u["id"], 0)) < int(u.get("max", 999)))
-	pool.append_array(_power_upgrade_options())
+	var pool := _power_options()
 	pool.shuffle()
+	if pool.is_empty():
+		pool = [RunData.HEAL_OPTION]
 	level_offer.emit(pool.slice(0, 3))
 
 
@@ -274,9 +259,8 @@ func pick_upgrade(id: String) -> void:
 	if id.begins_with("power:"):
 		var power_id := id.trim_prefix("power:")
 		owned_powers[power_id] = int(owned_powers.get(power_id, 0)) + 1
-	else:
-		upgrade_counts[id] = int(upgrade_counts.get(id, 0)) + 1
-		_apply_upgrade(id)
+	elif id == RunData.HEAL_OPTION["id"]:
+		hp = minf(max_hp(), hp + max_hp() * RunData.HEAL_FRACTION)
 	# Uma escolha por vez: se houver mais níveis na fila, a próxima tela espera um intervalo que cresce com o nível.
 	pending_levels -= 1
 	paused = false
@@ -285,123 +269,83 @@ func pick_upgrade(id: String) -> void:
 	changed.emit()
 
 
-func _apply_upgrade(id: String) -> void:
-	match id:
-		"force":
-			run_force += 1
-		"vitality":
-			run_vit += 1
-			hp = minf(max_hp(), hp + HP_PER_VIT)
-		"agility":
-			run_agi += 1
-		"harvest":
-			harvest_bonus += 1
-		"lifesteal":
-			lifesteal += 5.0
-		"sword":
-			sword_level += 1
-		"reach":
-			reach_bonus += 18.0
-		"arc":
-			arc_bonus += deg_to_rad(15.0)
-		"stride":
-			speed_bonus += 0.15
-		"armor":
-			armor += 2.0
-		"regen":
-			regen += 0.5
-		"wisdom":
-			xp_per_crystal += 1
-
-
-# Poderes já comprados aparecem nas escolhas de nível, até o nível máximo.
-func _power_upgrade_options() -> Array:
+# Escolhas de nível: poderes que o jogador ainda não tem e níveis seguintes dos que já tem.
+func _power_options() -> Array:
 	var options: Array = []
 	for power in RunData.POWERS:
 		var id: String = power["id"]
-		if not owned_powers.has(id):
+		var lvl := int(owned_powers.get(id, 0))
+		if lvl >= RunData.POWER_MAX_LEVEL:
 			continue
-		var level := int(owned_powers[id])
-		if level >= RunData.POWER_MAX_LEVEL:
-			continue
-		options.append({
-			"id": "power:" + id,
-			"name": "%s: nível %d" % [power["name"], level + 1],
-			"desc": "Aumenta dano e alcance de %s" % String(power["name"]).to_lower(),
-		})
+		if lvl == 0:
+			options.append({"id": "power:" + id, "name": "%s (novo)" % power["name"], "desc": power["desc"]})
+		else:
+			options.append({
+				"id": "power:" + id,
+				"name": "%s: nível %d" % [power["name"], lvl + 1],
+				"desc": "Aumenta dano e alcance de %s" % String(power["name"]).to_lower(),
+			})
 	return options
 
 
-# ---------- Loja de habilidades ----------
+# ---------- Melhorias permanentes ----------
 
-func buy_ability(id: String) -> bool:
-	var data := _find_ability(id)
-	if data.is_empty() or owned_abilities.has(id):
+func upgrade_level(id: String) -> int:
+	return int(upgrades.get(id, 0))
+
+
+func upgrade_cost(id: String) -> int:
+	var data := _find_upgrade(id)
+	return int(data["cost"]) * (upgrade_level(id) + 1)
+
+
+func upgrade_maxed(id: String) -> bool:
+	return upgrade_level(id) >= int(_find_upgrade(id)["max"])
+
+
+# Compra o próximo nível de uma melhoria permanente com orbes. Vale na hora, inclusive no meio da run.
+func buy_upgrade(id: String) -> bool:
+	var data := _find_upgrade(id)
+	if data.is_empty() or upgrade_maxed(id):
 		return false
-	var cost := int(data["cost"])
+	var cost := upgrade_cost(id)
 	if orbs < cost:
 		message.emit("Orbes insuficientes para %s." % data["name"])
 		return false
 	orbs -= cost
-	owned_abilities.append(id)
-	match id:
-		"magnet":
-			pickup_bonus += MAGNET_BONUS
-	message.emit("%s adquirido!" % data["name"])
-	changed.emit()
-	return true
-
-
-# Compra um poder novo com orbes. Poderes já comprados sobem de nível nas escolhas de melhoria.
-func buy_power(id: String) -> bool:
-	var data := _find_power(id)
-	if data.is_empty() or unlocked_powers.has(id):
-		return false
-	var cost := int(data["cost"])
-	if orbs < cost:
-		message.emit("Orbes insuficientes para %s." % data["name"])
-		return false
-	orbs -= cost
-	owned_powers[id] = 1
-	unlocked_powers.append(id)
+	upgrades[id] = upgrade_level(id) + 1
+	var old_max := max_hp()
+	_apply_permanent()
+	if run_active:
+		hp = minf(max_hp(), hp + maxf(0.0, max_hp() - old_max))
 	save_game()
-	message.emit("%s adquirido! Fica com você nas próximas runs." % data["name"])
+	message.emit("%s nível %d!" % [data["name"], upgrade_level(id)])
 	changed.emit()
 	return true
 
 
-func _find_power(id: String) -> Dictionary:
-	for power in RunData.POWERS:
-		if power["id"] == id:
-			return power
+# Atributos que vêm das melhorias permanentes.
+func _apply_permanent() -> void:
+	run_force = 2 + upgrade_level("force")
+	run_vit = 3 + upgrade_level("vitality")
+	run_agi = 1 + upgrade_level("agility")
+	armor = ARMOR_STEP * upgrade_level("armor")
+	regen = REGEN_STEP * upgrade_level("regen")
+	lifesteal = LIFESTEAL_STEP * upgrade_level("lifesteal")
+	sword_level = upgrade_level("sword")
+	reach_bonus = REACH_STEP * upgrade_level("reach")
+	arc_bonus = deg_to_rad(ARC_STEP) * upgrade_level("arc")
+	speed_bonus = STRIDE_STEP * upgrade_level("stride")
+	pickup_bonus = MAGNET_BONUS * upgrade_level("magnet")
+	harvest_bonus = upgrade_level("harvest")
+	xp_per_crystal = 1 + upgrade_level("wisdom")
+
+
+func _find_upgrade(id: String) -> Dictionary:
+	for upgrade in RunData.UPGRADES:
+		if upgrade["id"] == id:
+			return upgrade
 	return {}
-
-
-func _find_ability(id: String) -> Dictionary:
-	for ability in RunData.ABILITIES:
-		if ability["id"] == id:
-			return ability
-	return {}
-
-
-# ---------- Meta-progressão ----------
-
-func meta_cost(id: String) -> int:
-	return META_BASE_COST + int(meta[id])
-
-
-func buy_meta(id: String) -> bool:
-	if int(meta[id]) >= RunData.META_MAX:
-		return false
-	var cost := meta_cost(id)
-	if fragments < cost:
-		message.emit("Fragmentos insuficientes (precisa de %d)." % cost)
-		return false
-	fragments -= cost
-	meta[id] = int(meta[id]) + 1
-	save_game()
-	changed.emit()
-	return true
 
 
 # ---------- Loop ----------
@@ -418,6 +362,7 @@ func _process(delta: float) -> void:
 		if not wave_reward_claimed and biome_progress() >= RunData.REINFORCEMENT_PROGRESS:
 			wave_reward_claimed = true
 			orbs += RunData.WAVE_REWARD_ORBS
+			run_orbs += RunData.WAVE_REWARD_ORBS
 			message.emit("Primeira onda sobrevivida! +%d orbes. Reforços a caminho." % RunData.WAVE_REWARD_ORBS)
 			changed.emit()
 		_offer_cooldown -= delta
@@ -435,16 +380,17 @@ func _process(delta: float) -> void:
 		save_game()
 
 
-# ---------- Salvamento (só meta-progressão) ----------
+# ---------- Salvamento (orbes e melhorias permanentes) ----------
 
 func save_game() -> void:
+	# Durante o playtest, salva o progresso de antes dele.
+	var in_playtest := run_active and playtest_run
 	var data := {
-		"fragments": fragments,
+		"orbs": int(_playtest_backup["orbs"]) if in_playtest else orbs,
 		"best_floor": best_floor,
 		"runs_played": runs_played,
-		"meta": meta,
+		"upgrades": _playtest_backup["upgrades"] if in_playtest else upgrades,
 		"last_summary": last_summary,
-		"powers": unlocked_powers,
 	}
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file:
@@ -458,22 +404,21 @@ func load_game() -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 
-	fragments = int(parsed.get("fragments", 0))
 	best_floor = int(parsed.get("best_floor", 0))
 	runs_played = int(parsed.get("runs_played", 0))
+	# Saves antigos tinham fragmentos e melhorias "meta": viram orbes e níveis das melhorias novas.
+	orbs = int(parsed.get("orbs", int(parsed.get("fragments", 0)) * FRAGMENT_ORBS))
 
-	# Mantém só as chaves atuais da meta-progressão; chaves antigas de saves anteriores são ignoradas.
-	var saved_meta: Dictionary = parsed.get("meta", {})
-	for key in meta.keys():
-		meta[key] = int(saved_meta.get(key, meta[key]))
+	upgrades.clear()
+	var saved: Dictionary = parsed.get("upgrades", parsed.get("meta", {}))
+	for key in saved.keys():
+		var data := _find_upgrade(String(key))
+		if not data.is_empty():
+			upgrades[String(key)] = clampi(int(saved[key]), 0, int(data["max"]))
 
 	var saved_last: Dictionary = parsed.get("last_summary", {})
 	last_summary = saved_last
-
-	unlocked_powers.clear()
-	for id in parsed.get("powers", []):
-		if not _find_power(String(id)).is_empty() and not unlocked_powers.has(String(id)):
-			unlocked_powers.append(String(id))
+	_apply_permanent()
 
 
 func _notification(what: int) -> void:
