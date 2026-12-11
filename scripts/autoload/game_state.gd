@@ -189,8 +189,8 @@ func close_workshop() -> void:
 
 # ---------- Coleta no mapa ----------
 
-func collect_crystal() -> void:
-	_add_xp(xp_per_crystal)
+func collect_crystal(value: int = 1) -> void:
+	_add_xp(xp_per_crystal + maxi(1, value) - 1)
 	_dirty = true
 
 
