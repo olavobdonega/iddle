@@ -31,25 +31,28 @@ const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, e
 const SPAWN_RING_MIN := 700.0          # inimigos nascem num anel logo fora da tela, ao redor do explorador
 const SPAWN_RING_MAX := 950.0
 const EDGE_MARGIN := 80.0
-const CRYSTAL_BASE_COUNT := 4          # cristais no início do bioma
-const CRYSTAL_CAP := 6                 # máximo de cristais espalhados ao mesmo tempo
-const CRYSTAL_INTERVAL := 18.0         # segundos entre cristais novos
+const CRYSTAL_BASE_COUNT := 6          # cristais no início do bioma
+const CRYSTAL_CAP := 12               # máximo de cristais espalhados ao mesmo tempo
+const CRYSTAL_INTERVAL := 10.0        # segundos entre cristais novos
+const CRYSTAL_DROP_MIN := 2           # cristais soltos por criatura derrotada
+const CRYSTAL_DROP_MAX := 3
+const CRYSTAL_SCATTER := 18.0         # espalhamento dos cristais em volta do ponto da morte
 const SAP_BASE_COUNT := 2
 const SAP_CAP := 3
 const SAP_INTERVAL := 30.0
 const DROP_LIFE := 30.0                # itens soltos por inimigos somem se não forem coletados a tempo
 const ORB_DROP_CHANCE := 0.05          # chance de um inimigo também soltar um orbe
-const ENEMIES_START := 10              # inimigos vivos ao mesmo tempo no início do bioma
-const ENEMIES_END := 40                # e no fim
-const SPAWN_INTERVAL_START := 2.5
-const SPAWN_INTERVAL_END := 0.8
-const SPAWN_BATCH_START := 1           # inimigos que nascem juntos a cada intervalo
-const SPAWN_BATCH_END := 3
+const ENEMIES_START := 18              # inimigos vivos ao mesmo tempo no início do bioma
+const ENEMIES_END := 90                # e no fim
+const SPAWN_INTERVAL_START := 1.4
+const SPAWN_INTERVAL_END := 0.5
+const SPAWN_BATCH_START := 2           # inimigos que nascem juntos a cada intervalo
+const SPAWN_BATCH_END := 5
+const ENEMY_POWER_END := 2.2           # hp e ataque dos inimigos no fim do bioma, em relação ao início
 
 var _warrior := WARRIOR_SPRITE.new()
 var _step_phase := 0.0
 var _stride := 0.0                      # 0 parado, 1 andando (suavizado)
-var _crystal_tex: Texture2D
 var _player_pos := SPAWN_POINT
 var _facing_dir := Vector2.RIGHT
 var _drag_active := false
@@ -77,7 +80,6 @@ var _ready_to_play := false
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	_crystal_tex = load("res://assets/sprites/scrap.svg")
 	GameState.floor_changed.connect(_build_floor)
 	_build_floor(0)
 	_ready_to_play = true
@@ -137,12 +139,14 @@ func _spawn_enemy() -> void:
 		if not _reinforcement_spawned or _rng.randf() < REINFORCEMENT_CHANCE:
 			data = reinforcement
 			_reinforcement_spawned = true
-	var hp := float(data["hp"])
+	var power := lerpf(1.0, ENEMY_POWER_END, GameState.biome_progress())
+	var hp := float(data["hp"]) * power
 	_enemies.append({
 		"data": data,
 		"pos": _far_point(),
 		"hp": hp,
 		"max_hp": hp,
+		"atk": float(data["atk"]) * power,
 		"speed": (ENEMY_SPEED_MIN + _rng.randf() * ENEMY_SPEED_RANGE) * (1.0 + ENEMY_SPEED_GROWTH * GameState.biome_progress()),
 		"cd": _rng.randf_range(0.0, ENEMY_ATTACK_COOLDOWN),
 		"color": Color("#8796ad") if data == reinforcement else Color(Palette.CREATURE_COLORS[GameState.floor_index]),
@@ -334,7 +338,9 @@ func _kill(e: Dictionary) -> void:
 	e["alive"] = false
 	GameState.enemy_killed(e["data"])
 	var pos: Vector2 = e["pos"]
-	_spawn_item("crystal", pos, DROP_LIFE)
+	for i in _rng.randi_range(CRYSTAL_DROP_MIN, CRYSTAL_DROP_MAX):
+		var scatter := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.0, CRYSTAL_SCATTER)
+		_spawn_item("crystal", pos + scatter, DROP_LIFE)
 	if _rng.randf() < ORB_DROP_CHANCE:
 		_spawn_item("orb", pos + Vector2(14.0, 0.0), DROP_LIFE)
 
@@ -439,7 +445,7 @@ func _enemy_attack(e: Dictionary) -> void:
 	var to_enemy: Vector2 = (e["pos"] - _player_pos).normalized()
 	if _facing_dir.dot(to_enemy) >= FRONT_DOT:
 		return  # aparado pela espada
-	var dmg := maxf(1.0, float(e["data"]["atk"]) - GameState.player_def())
+	var dmg := maxf(1.0, float(e["atk"]) - GameState.player_def())
 	_hit_flash = 0.2
 	GameState.damage_player(dmg)
 
@@ -486,8 +492,12 @@ func _draw_item(it: Dictionary) -> void:
 	var pos: Vector2 = it["pos"]
 	match String(it["kind"]):
 		"crystal":
-			if _crystal_tex:
-				draw_texture_rect(_crystal_tex, Rect2(pos - Vector2(24, 24), Vector2(48, 48)), false)
+			var shard := PackedVector2Array([
+				pos + Vector2(0, -15), pos + Vector2(9, -4), pos + Vector2(7, 10),
+				pos + Vector2(0, 15), pos + Vector2(-7, 10), pos + Vector2(-9, -4),
+			])
+			draw_colored_polygon(shard, Color("#9be7f5"))
+			draw_line(pos + Vector2(0, -15), pos + Vector2(0, 15), Color("#3c8fa3"), 2.0)
 		"sap":
 			draw_circle(pos + Vector2(0, 4), 14.0, Color(0, 0, 0, 0.3))
 			draw_circle(pos, 14.0, Color("#6bbf59"))
