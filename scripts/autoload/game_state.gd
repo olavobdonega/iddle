@@ -20,9 +20,12 @@ const REPAIR_COST := 25
 const REPAIR_HP := 30.0
 const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
-# Cada nível pede sempre o mesmo XP. Assim, o número de melhorias cresce junto com a quantidade de cristais,
-# e os cristais crescem junto com a quantidade de inimigos.
-const XP_PER_LEVEL := 12
+# XP para subir de nível: XP_BASE + XP_SCALE * (nível - 1)^XP_GROWTH (6, 8, 12, 17, 24 ... 73 no 10, 228 no 20).
+# Os primeiros níveis são baratos; depois, mais inimigos dão mais cristais, mas cada nível pede bem mais.
+const XP_BASE := 6.0
+const XP_SCALE := 2.0
+const XP_GROWTH := 1.6
+const LEVEL_OFFER_GAP := 8.0   # segundos mínimos entre duas telas de melhoria; níveis extras esperam na fila
 const FRAGMENT_KILLS := 40  # criaturas derrotadas por fragmento ganho
 const META_BASE_COST := 2
 const START_ORBS_BONUS := 30
@@ -37,6 +40,7 @@ var best_floor := 0
 var runs_played := 0
 var meta: Dictionary = {"force": 0, "vitality": 0, "agility": 0, "points": 0}
 var last_summary: Dictionary = {}
+var unlocked_powers: Array[String] = []  # poderes comprados na loja: ficam com o jogador em todas as runs
 
 # Run atual (não é salva)
 var run_active := false
@@ -51,7 +55,7 @@ var biome_duration: float = RunData.BIOME_TIME
 var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
 var xp := 0
-var xp_need := XP_PER_LEVEL
+var xp_need := 6
 var pending_levels := 0
 var run_force := 2
 var run_vit := 3
@@ -69,9 +73,10 @@ var regen := 0.0            # vida recuperada por segundo
 var xp_per_crystal := 1     # XP por cristal coletado
 var owned_abilities: Array[String] = []
 var upgrade_counts: Dictionary = {}  # quantas vezes cada melhoria de nível foi escolhida nesta run
-var owned_powers: Dictionary = {}    # id do poder -> nível atual (1 a POWER_MAX_LEVEL)
+var owned_powers: Dictionary = {}    # id do poder -> nível atual nesta run (1 a POWER_MAX_LEVEL)
 
 var _save_timer := 0.0
+var _offer_cooldown := 0.0
 var _emit_timer := 0.0
 
 
@@ -122,8 +127,9 @@ func start_run(playtest := false) -> void:
 	biome_time_left = biome_duration
 	level = 1
 	xp = 0
-	xp_need = XP_PER_LEVEL
+	xp_need = xp_for_level(1)
 	pending_levels = 0
+	_offer_cooldown = 0.0
 	harvest_bonus = 0
 	lifesteal = 0.0
 	pickup_bonus = 0.0
@@ -136,7 +142,10 @@ func start_run(playtest := false) -> void:
 	xp_per_crystal = 1
 	owned_abilities.clear()
 	upgrade_counts.clear()
+	# Poderes comprados em runs anteriores voltam no nível 1; os níveis sobem de novo durante a run.
 	owned_powers.clear()
+	for id in unlocked_powers:
+		owned_powers[id] = 1
 	run_force = 2 + int(meta["force"])
 	run_vit = 3 + int(meta["vitality"])
 	run_agi = 1 + int(meta["agility"])
@@ -186,7 +195,7 @@ func open_workshop() -> void:
 
 # Fecha a loja e volta para a batalha.
 func close_workshop() -> void:
-	if not run_active or not paused or pending_levels > 0:
+	if not run_active or not paused:
 		return
 	paused = false
 	workshop_closed.emit()
@@ -237,14 +246,19 @@ func damage_player(amount: float) -> void:
 
 # ---------- Níveis e melhorias da run ----------
 
+func xp_for_level(lvl: int) -> int:
+	return maxi(1, roundi(XP_BASE + XP_SCALE * pow(float(lvl - 1), XP_GROWTH)))
+
+
 func _add_xp(amount: int) -> void:
 	xp += amount
 	while xp >= xp_need:
 		xp -= xp_need
 		level += 1
+		xp_need = xp_for_level(level)
 		pending_levels += 1
-		message.emit("Nível %d! Escolha uma melhoria." % level)
-	if pending_levels > 0 and not paused:
+		message.emit("Nível %d!" % level)
+	if pending_levels > 0 and not paused and _offer_cooldown <= 0.0:
 		_offer_upgrades()
 
 
@@ -265,12 +279,11 @@ func pick_upgrade(id: String) -> void:
 	else:
 		upgrade_counts[id] = int(upgrade_counts.get(id, 0)) + 1
 		_apply_upgrade(id)
+	# Uma escolha por vez: se houver mais níveis na fila, a próxima tela espera LEVEL_OFFER_GAP segundos.
 	pending_levels -= 1
-	if pending_levels > 0:
-		_offer_upgrades()
-	else:
-		paused = false
-		level_offer_closed.emit()
+	paused = false
+	_offer_cooldown = LEVEL_OFFER_GAP
+	level_offer_closed.emit()
 	changed.emit()
 
 
@@ -350,7 +363,7 @@ func buy_ability(id: String) -> bool:
 # Compra um poder novo com orbes. Poderes já comprados sobem de nível nas escolhas de melhoria.
 func buy_power(id: String) -> bool:
 	var data := _find_power(id)
-	if data.is_empty() or owned_powers.has(id):
+	if data.is_empty() or unlocked_powers.has(id):
 		return false
 	var cost := int(data["cost"])
 	if orbs < cost:
@@ -358,7 +371,9 @@ func buy_power(id: String) -> bool:
 		return false
 	orbs -= cost
 	owned_powers[id] = 1
-	message.emit("%s adquirido!" % data["name"])
+	unlocked_powers.append(id)
+	save_game()
+	message.emit("%s adquirido! Fica com você nas próximas runs." % data["name"])
 	changed.emit()
 	return true
 
@@ -423,6 +438,9 @@ func _process(delta: float) -> void:
 			orbs += RunData.WAVE_REWARD_ORBS
 			message.emit("Primeira onda sobrevivida! +%d orbes. Reforços a caminho." % RunData.WAVE_REWARD_ORBS)
 			changed.emit()
+		_offer_cooldown -= delta
+		if pending_levels > 0 and _offer_cooldown <= 0.0:
+			_offer_upgrades()
 
 	_emit_timer += delta
 	if _emit_timer >= 0.25:
@@ -444,6 +462,7 @@ func save_game() -> void:
 		"runs_played": runs_played,
 		"meta": meta,
 		"last_summary": last_summary,
+		"powers": unlocked_powers,
 	}
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file:
@@ -468,6 +487,11 @@ func load_game() -> void:
 
 	var saved_last: Dictionary = parsed.get("last_summary", {})
 	last_summary = saved_last
+
+	unlocked_powers.clear()
+	for id in parsed.get("powers", []):
+		if not _find_power(String(id)).is_empty() and not unlocked_powers.has(String(id)):
+			unlocked_powers.append(String(id))
 
 
 func _notification(what: int) -> void:

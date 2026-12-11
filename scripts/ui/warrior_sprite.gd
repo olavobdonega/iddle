@@ -11,11 +11,13 @@ const FEET := Vector2(124.0, 250.0)     # ponto dos pés dentro de cada quadro
 const FRAMES := 7
 const DRAW_SCALE := 0.47
 
-# Mão da espada em cada direção, em pixels da folha relativa aos pés. Usada para ancorar a área de acerto.
-const HAND_OFFSET := [
-	Vector2(-63, -85), Vector2(-48, -87), Vector2(-24, -93), Vector2(55, -87),
-	Vector2(63, -98), Vector2(60, -115), Vector2(-39, -119), Vector2(-55, -108),
-]
+# Área varrida pelo rastro no quadro de impacto (quadro 3), medida na folha de ataque para cada direção.
+# Centro na cintura; ângulos relativos à direção em que o guerreiro olha; raio em pixels da folha.
+const SWING_CENTER := Vector2(0, -65)
+const SWING_FROM := [-89, -56, -35, 0, -64, -137, -100, -67]
+const SWING_TO := [134, 170, 141, 138, 171, 98, 62, 99]
+const SWING_RADIUS := [104, 98, 113, 117, 113, 105, 123, 121]
+const IMPACT_FRAME := 3
 
 # Caminhada
 const WALK_FRAME_SPAN := 0.05           # abaixo disso o guerreiro está parado e mostra o primeiro quadro
@@ -33,9 +35,25 @@ static func make_anim(step: float, stride: float, swing: float) -> Dictionary:
 	return {"step": step, "stride": stride, "swing": swing}
 
 
-# Posição da mão da espada, relativa aos pés, para a direção dada.
-func grip_offset(facing: float) -> Vector2:
-	return HAND_OFFSET[pose_index(facing)] * DRAW_SCALE
+# Direção (em radianos) da pose usada para desenhar quem olha para "facing": a arte tem só 8 direções.
+func pose_angle(facing: float) -> float:
+	return deg_to_rad((2 - pose_index(facing)) * 45.0)
+
+
+# Setor de acerto do golpe, em pixels de tela: centro relativo aos pés, raio e ângulos absolutos.
+func swing_sector(facing: float) -> Dictionary:
+	var pose := pose_index(facing)
+	var base := pose_angle(facing)
+	return {
+		"center": SWING_CENTER * DRAW_SCALE,
+		"radius": float(SWING_RADIUS[pose]) * DRAW_SCALE,
+		"from": base + deg_to_rad(SWING_FROM[pose]),
+		"to": base + deg_to_rad(SWING_TO[pose]),
+	}
+
+
+func is_impact_frame(swing: float) -> bool:
+	return swing >= 0.0 and _attack_frame(swing) == IMPACT_FRAME
 
 
 func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, tint: Color) -> void:

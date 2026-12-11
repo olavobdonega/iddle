@@ -23,9 +23,7 @@ const ENEMY_SPEED_MIN := 60.0
 const ENEMY_SPEED_RANGE := 50.0
 const ENEMY_SPEED_GROWTH := 0.4        # inimigos que nascem no fim do bioma são 40% mais rápidos
 const FRONT_DOT := 0.5                 # cos(60°): golpes dentro desse cone são aparados pela espada
-const SWORD_RANGE := 60.0              # comprimento da lâmina, da mão até a ponta
 const ENEMY_RADIUS := 18.0             # o golpe acerta se a lâmina tocar qualquer parte do corpo
-const SWORD_HALF_ARC := 1.05           # ~60° para cada lado
 const SWORD_IMPACT_PHASE := 0.5
 const ONDA_COOLDOWN := 3.0
 const ONDA_PULSE_TIME := 0.5
@@ -53,12 +51,12 @@ const SAP_CAP := 3
 const SAP_INTERVAL := 30.0
 const DROP_LIFE := 30.0                # itens soltos por inimigos somem se não forem coletados a tempo
 const ORB_DROP_CHANCE := 0.05          # chance de um inimigo também soltar um orbe
-const ENEMIES_START := 18              # inimigos vivos ao mesmo tempo no início do bioma
-const ENEMIES_END := 90                # e no fim
+const ENEMIES_START := 12              # inimigos vivos ao mesmo tempo no início do bioma
+const ENEMIES_END := 120               # e no fim
 const SPAWN_INTERVAL_START := 1.4
 const SPAWN_INTERVAL_END := 0.5
 const SPAWN_BATCH_START := 2           # inimigos que nascem juntos a cada intervalo
-const SPAWN_BATCH_END := 5
+const SPAWN_BATCH_END := 6
 const ENEMY_POWER_END := 2.2           # hp e ataque dos inimigos no fim do bioma, em relação ao início
 
 var _warrior := WARRIOR_SPRITE.new()
@@ -287,15 +285,6 @@ func _move_player(delta: float) -> void:
 	_stride = move_toward(_stride, moving, STRIDE_BLEND * delta)
 
 
-# Alcance e abertura da espada, já somados às melhorias escolhidas na run.
-func _reach() -> float:
-	return SWORD_RANGE + GameState.reach_bonus
-
-
-func _half_arc() -> float:
-	return minf(PI, SWORD_HALF_ARC + GameState.arc_bonus)
-
-
 # Direção em que o explorador está virado: a do golpe, se estiver atacando.
 func _facing_angle() -> float:
 	return _swing_angle if _swing_t >= 0.0 else _facing_dir.angle()
@@ -306,10 +295,24 @@ func _anim() -> Dictionary:
 	return _warrior.make_anim(_step_phase, _stride, _swing_t)
 
 
-# A espada gira em torno da mão do explorador: rastro, lâmina e área de acerto partem do mesmo ponto.
-# A mão acompanha a animação do tronco, então o acerto segue o que aparece na tela.
-func _sword_pivot() -> Vector2:
-	return _player_pos + _warrior.grip_offset(_facing_angle())
+# Setor de acerto do golpe: a área do rastro desenhado na folha de ataque (medida por direção),
+# mais as melhorias de alcance (raio) e abertura (para os dois lados).
+func _sword_sector() -> Dictionary:
+	var art: Dictionary = _warrior.swing_sector(_facing_angle())
+	var from := float(art["from"]) - GameState.arc_bonus
+	var to := minf(float(art["to"]) + GameState.arc_bonus, from + TAU)
+	return {
+		"center": _player_pos + (art["center"] as Vector2),
+		"radius": float(art["radius"]) + GameState.reach_bonus,
+		"from": from,
+		"to": to,
+	}
+
+
+func _angle_in_range(angle: float, from: float, to: float) -> bool:
+	if to - from >= TAU:
+		return true
+	return fposmod(angle - from, TAU) <= to - from
 
 
 # A espada golpeia automaticamente na direção em que o explorador está virado.
@@ -339,18 +342,19 @@ func _strike() -> void:
 				_kill(e)
 
 
-# Área de acerto: o setor varrido pela lâmina a partir da mão (o mesmo do rastro), considerando o corpo
-# do inimigo. Quem está encostado na frente do explorador também é cortado, mesmo entre a mão e o corpo.
+# Área de acerto: o setor do rastro, considerando o corpo do inimigo. Quem está encostado na frente
+# do explorador também é cortado.
 func _in_sword_area(pos: Vector2) -> bool:
 	var rel := pos - _player_pos
 	if rel.length() <= CONTACT_RANGE and Vector2.from_angle(_swing_angle).dot(rel.normalized()) >= FRONT_DOT:
 		return true
-	var to_enemy := pos - _sword_pivot()
+	var sector := _sword_sector()
+	var to_enemy := pos - (sector["center"] as Vector2)
 	var dist := to_enemy.length()
-	if dist > _reach() + ENEMY_RADIUS:
+	if dist > float(sector["radius"]) + ENEMY_RADIUS:
 		return false
 	var margin := asin(minf(1.0, ENEMY_RADIUS / maxf(dist, ENEMY_RADIUS)))
-	return absf(angle_difference(_swing_angle, to_enemy.angle())) <= _half_arc() + margin
+	return _angle_in_range(to_enemy.angle(), float(sector["from"]) - margin, float(sector["to"]) + margin)
 
 
 func _update_powers(delta: float) -> void:
@@ -567,18 +571,31 @@ func _update_enemies(delta: float) -> void:
 
 
 # Afasta inimigos sobrepostos, para que cerquem o explorador em vez de virarem uma pilha só.
+# Usa uma grade com células do tamanho do espaçamento: cada inimigo só é comparado com os vizinhos.
 func _separate_enemies() -> void:
+	var grid := {}
 	for i in _enemies.size():
-		for j in range(i + 1, _enemies.size()):
-			var a: Dictionary = _enemies[i]
-			var b: Dictionary = _enemies[j]
-			var delta_pos: Vector2 = b["pos"] - a["pos"]
-			var d := delta_pos.length()
-			if d >= ENEMY_SPACING:
-				continue
-			var push := (delta_pos / d if d > 0.01 else Vector2.RIGHT) * (ENEMY_SPACING - d) * 0.5
-			a["pos"] = a["pos"] - push
-			b["pos"] = b["pos"] + push
+		var cell := Vector2i((_enemies[i]["pos"] as Vector2) / ENEMY_SPACING)
+		if grid.has(cell):
+			grid[cell].append(i)
+		else:
+			grid[cell] = [i]
+	for i in _enemies.size():
+		var a: Dictionary = _enemies[i]
+		var cell := Vector2i((a["pos"] as Vector2) / ENEMY_SPACING)
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				for j in grid.get(cell + Vector2i(dx, dy), []):
+					if j <= i:
+						continue
+					var b: Dictionary = _enemies[j]
+					var delta_pos: Vector2 = b["pos"] - a["pos"]
+					var d := delta_pos.length()
+					if d >= ENEMY_SPACING:
+						continue
+					var push := (delta_pos / d if d > 0.01 else Vector2.RIGHT) * (ENEMY_SPACING - d) * 0.5
+					a["pos"] = a["pos"] - push
+					b["pos"] = b["pos"] + push
 
 
 func _enemy_attack(e: Dictionary) -> void:
@@ -666,18 +683,30 @@ func _draw_player() -> void:
 	draw_circle(_player_pos, 18.0, Color(0, 0, 0, 0.3))
 	var tint := Color(1, 0.45, 0.45, 1) if _hit_flash > 0.0 else Color.WHITE
 	var feet := _player_pos - _camera
+	if _warrior.is_impact_frame(_swing_t) and (GameState.reach_bonus > 0.0 or GameState.arc_bonus > 0.0):
+		_draw_sector(_sword_sector(), Color(1, 1, 1, 0.16))
 	_warrior.draw(self, feet, _facing_angle(), _anim(), tint)
 	draw_set_transform(-_camera)
 
 
+# Com melhorias de alcance ou abertura, a área de acerto passa do rastro desenhado na folha:
+# esse setor claro mostra a área real no quadro de impacto.
+func _draw_sector(sector: Dictionary, color: Color) -> void:
+	var center: Vector2 = sector["center"]
+	var points := PackedVector2Array([center])
+	const STEPS := 32
+	for i in STEPS + 1:
+		var angle := lerpf(float(sector["from"]), float(sector["to"]), float(i) / STEPS)
+		points.append(center + Vector2.from_angle(angle) * float(sector["radius"]))
+	draw_colored_polygon(points, color)
+
+
 func _draw_attack_debug() -> void:
-	var pivot := _sword_pivot()
-	var facing := _facing_angle()
-	var start := facing - _half_arc()
-	var end := facing + _half_arc()
+	var sector := _sword_sector()
+	var center: Vector2 = sector["center"]
+	var radius := float(sector["radius"])
 	var color := Color("#6ee7ff")
-	draw_circle(pivot, 3.0, color)
-	draw_arc(pivot, _reach(), start, end, 40, color, 2.0)
-	if _half_arc() < PI:
-		draw_line(pivot, pivot + Vector2.from_angle(start) * _reach(), color)
-		draw_line(pivot, pivot + Vector2.from_angle(end) * _reach(), color)
+	draw_circle(center, 3.0, color)
+	draw_arc(center, radius, float(sector["from"]), float(sector["to"]), 40, color, 2.0)
+	draw_line(center, center + Vector2.from_angle(float(sector["from"])) * radius, color)
+	draw_line(center, center + Vector2.from_angle(float(sector["to"])) * radius, color)

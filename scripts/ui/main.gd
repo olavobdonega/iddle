@@ -383,6 +383,12 @@ func _refresh() -> void:
 		GameState.best_floor,
 		GameState.runs_played,
 	]
+	if not GameState.unlocked_powers.is_empty():
+		var names: Array[String] = []
+		for power in RunData.POWERS:
+			if GameState.unlocked_powers.has(power["id"]):
+				names.append(power["name"])
+		_base_stats.text += "\nPoderes: " + ", ".join(names)
 
 	if GameState.last_summary.is_empty():
 		_base_last.text = "Nenhuma run concluída ainda."
