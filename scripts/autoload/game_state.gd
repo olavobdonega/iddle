@@ -21,6 +21,8 @@ const REPAIR_HP := 30.0
 const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
 const XP_FIRST := 3
+const XP_STEP := 4          # cada nível pede 4 cristais a mais que o anterior
+const FRAGMENT_KILLS := 40  # criaturas derrotadas por fragmento ganho
 const META_BASE_COST := 2
 const START_ORBS_BONUS := 30
 const ENGINE_BONUS := 0.25
@@ -65,6 +67,7 @@ var armor := 0.0            # defesa extra contra ataques
 var regen := 0.0            # vida recuperada por segundo
 var xp_per_crystal := 1     # XP por cristal coletado
 var owned_abilities: Array[String] = []
+var upgrade_counts: Dictionary = {}  # quantas vezes cada melhoria de nível foi escolhida nesta run
 
 var _save_timer := 0.0
 var _emit_timer := 0.0
@@ -130,6 +133,7 @@ func start_run(playtest := false) -> void:
 	regen = 0.0
 	xp_per_crystal = 1
 	owned_abilities.clear()
+	upgrade_counts.clear()
 	run_force = 2 + int(meta["force"])
 	run_vit = 3 + int(meta["vitality"])
 	run_agi = 1 + int(meta["agility"])
@@ -147,7 +151,7 @@ func end_run(victory: bool, reason := "") -> void:
 		return
 	run_active = false
 	paused = true
-	var earned := floors_cleared * 2 + kills / 3
+	var earned := floors_cleared * 2 + kills / FRAGMENT_KILLS
 	if victory:
 		earned += 5
 	if playtest_run:
@@ -234,7 +238,7 @@ func _add_xp(amount: int) -> void:
 	xp += amount
 	while xp >= xp_need:
 		xp -= xp_need
-		xp_need += 2
+		xp_need += XP_STEP
 		level += 1
 		pending_levels += 1
 		message.emit("Nível %d! Escolha uma melhoria." % level)
@@ -244,12 +248,15 @@ func _add_xp(amount: int) -> void:
 
 func _offer_upgrades() -> void:
 	paused = true
-	var pool: Array = RunData.LEVEL_UPGRADES.duplicate()
+	# Melhorias que já atingiram o limite de escolhas saem do sorteio.
+	var pool: Array = RunData.LEVEL_UPGRADES.filter(func(u: Dictionary) -> bool:
+		return int(upgrade_counts.get(u["id"], 0)) < int(u.get("max", 999)))
 	pool.shuffle()
 	level_offer.emit(pool.slice(0, 3))
 
 
 func pick_upgrade(id: String) -> void:
+	upgrade_counts[id] = int(upgrade_counts.get(id, 0)) + 1
 	match id:
 		"force":
 			run_force += 1

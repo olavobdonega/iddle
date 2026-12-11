@@ -9,21 +9,25 @@ extends Control
 const WORLD_SIZE := Vector2(2400.0, 2400.0)
 const SPAWN_POINT := Vector2(1200.0, 1200.0)
 const WARRIOR_SPRITE := preload("res://scripts/ui/warrior_sprite.gd")
-const SWORD_PIVOT_OFFSET := Vector2(0.0, -15.0)
 const REINFORCEMENT_CHANCE := 0.25
 const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
 const PICKUP_BASE := 34.0
 const CONTACT_RANGE := 44.0
 const ENEMY_ATTACK_COOLDOWN := 1.0
+const ENEMY_MIN_GAP := 26.0            # distância mínima entre um inimigo e o explorador
+const ENEMY_SPACING := 32.0            # distância mínima entre dois inimigos (evita que se empilhem)
 const ENEMY_SPEED_MIN := 60.0
 const ENEMY_SPEED_RANGE := 50.0
+const ENEMY_SPEED_GROWTH := 0.4        # inimigos que nascem no fim do bioma são 40% mais rápidos
 const FRONT_DOT := 0.5                 # cos(60°): golpes dentro desse cone são aparados pela espada
-const SWORD_RANGE := 72.0
+const SWORD_RANGE := 60.0              # comprimento da lâmina, da mão até a ponta
+const ENEMY_RADIUS := 18.0             # o golpe acerta se a lâmina tocar qualquer parte do corpo
 const SWORD_HALF_ARC := 1.05           # ~60° para cada lado
 const SWORD_IMPACT_PHASE := 0.5
 const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, em segundos
-const SPAWN_MIN_DIST := 600.0
+const SPAWN_RING_MIN := 700.0          # inimigos nascem num anel logo fora da tela, ao redor do explorador
+const SPAWN_RING_MAX := 950.0
 const EDGE_MARGIN := 80.0
 const CRYSTAL_BASE_COUNT := 4          # cristais no início do bioma
 const CRYSTAL_CAP := 6                 # máximo de cristais espalhados ao mesmo tempo
@@ -33,10 +37,12 @@ const SAP_CAP := 3
 const SAP_INTERVAL := 30.0
 const DROP_LIFE := 30.0                # itens soltos por inimigos somem se não forem coletados a tempo
 const ORB_DROP_CHANCE := 0.05          # chance de um inimigo também soltar um orbe
-const ENEMIES_START := 10
-const ENEMIES_END := 28
-const SPAWN_INTERVAL_START := 4.0
-const SPAWN_INTERVAL_END := 1.2
+const ENEMIES_START := 10              # inimigos vivos ao mesmo tempo no início do bioma
+const ENEMIES_END := 40                # e no fim
+const SPAWN_INTERVAL_START := 2.5
+const SPAWN_INTERVAL_END := 0.8
+const SPAWN_BATCH_START := 1           # inimigos que nascem juntos a cada intervalo
+const SPAWN_BATCH_END := 3
 
 var _warrior := WARRIOR_SPRITE.new()
 var _step_phase := 0.0
@@ -133,7 +139,7 @@ func _spawn_enemy() -> void:
 		"pos": _far_point(),
 		"hp": hp,
 		"max_hp": hp,
-		"speed": ENEMY_SPEED_MIN + _rng.randf() * ENEMY_SPEED_RANGE,
+		"speed": (ENEMY_SPEED_MIN + _rng.randf() * ENEMY_SPEED_RANGE) * (1.0 + ENEMY_SPEED_GROWTH * GameState.biome_progress()),
 		"cd": _rng.randf_range(0.0, ENEMY_ATTACK_COOLDOWN),
 		"color": Color("#8796ad") if data == reinforcement else Color(Palette.CREATURE_COLORS[GameState.floor_index]),
 		"alive": true,
@@ -159,13 +165,15 @@ func _random_point() -> Vector2:
 	)
 
 
-# Ponto longe do explorador, para os inimigos nascerem nas bordas e virem até ele.
+# Ponto fora da tela, ao redor do explorador, para os inimigos chegarem logo de várias direções.
 func _far_point() -> Vector2:
+	var p := _random_point()
 	for i in 12:
-		var p := _random_point()
-		if p.distance_to(_player_pos) >= SPAWN_MIN_DIST:
+		var dist := _rng.randf_range(SPAWN_RING_MIN, SPAWN_RING_MAX)
+		p = _player_pos + Vector2.from_angle(_rng.randf() * TAU) * dist
+		if Rect2(Vector2.ZERO, WORLD_SIZE).grow(-EDGE_MARGIN).has_point(p):
 			return p
-	return _random_point()
+	return _clamp_world(p)
 
 
 func _clamp_world(p: Vector2) -> Vector2:
@@ -259,8 +267,22 @@ func _half_arc() -> float:
 	return minf(PI, SWORD_HALF_ARC + GameState.arc_bonus)
 
 
+# Direção em que o explorador está virado: a do golpe, se estiver atacando.
+func _facing_angle() -> float:
+	return _swing_angle if _swing_t >= 0.0 else _facing_dir.angle()
+
+
+# Balanço do corpo ao andar e avanço durante o golpe. Usado no desenho e no pivô da espada.
+func _body_offset() -> Vector2:
+	var offset := Vector2(0.0, -absf(sin(_step_phase)) * 3.0)
+	if _swing_t >= 0.0:
+		offset += Vector2.from_angle(_swing_angle) * sin(_swing_t * PI) * 5.0
+	return offset
+
+
+# A espada gira em torno da mão do explorador: rastro, lâmina e área de acerto partem do mesmo ponto.
 func _sword_pivot() -> Vector2:
-	return _player_pos + SWORD_PIVOT_OFFSET
+	return _player_pos + _body_offset() + _warrior.grip_offset(_facing_angle())
 
 
 # A espada golpeia automaticamente na direção em que o explorador está virado.
@@ -282,19 +304,26 @@ func _update_sword(delta: float) -> void:
 
 
 func _strike() -> void:
-	var pivot := _sword_pivot()
 	for e in _enemies:
-		if not e["alive"]:
-			continue
-		var to_enemy: Vector2 = e["pos"] - pivot
-		if to_enemy.length() > _reach():
-			continue
-		if absf(angle_difference(_swing_angle, to_enemy.angle())) > _half_arc():
-			continue
-		var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
-		e["hp"] = float(e["hp"]) - dmg
-		if float(e["hp"]) <= 0.0:
-			_kill(e)
+		if e["alive"] and _in_sword_area(e["pos"]):
+			var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
+			e["hp"] = float(e["hp"]) - dmg
+			if float(e["hp"]) <= 0.0:
+				_kill(e)
+
+
+# Área de acerto: o setor varrido pela lâmina a partir da mão (o mesmo do rastro), considerando o corpo
+# do inimigo. Quem está encostado na frente do explorador também é cortado, mesmo entre a mão e o corpo.
+func _in_sword_area(pos: Vector2) -> bool:
+	var rel := pos - _player_pos
+	if rel.length() <= CONTACT_RANGE and Vector2.from_angle(_swing_angle).dot(rel.normalized()) >= FRONT_DOT:
+		return true
+	var to_enemy := pos - _sword_pivot()
+	var dist := to_enemy.length()
+	if dist > _reach() + ENEMY_RADIUS:
+		return false
+	var margin := asin(minf(1.0, ENEMY_RADIUS / maxf(dist, ENEMY_RADIUS)))
+	return absf(angle_difference(_swing_angle, to_enemy.angle())) <= _half_arc() + margin
 
 
 # A criatura morta sempre solta um cristal e, às vezes, um orbe, no lugar onde caiu.
@@ -340,7 +369,9 @@ func _update_spawns(delta: float) -> void:
 	_spawn_timer -= delta
 	var cap := int(lerpf(ENEMIES_START, ENEMIES_END, progress))
 	if _spawn_timer <= 0.0 and _enemies.size() < cap:
-		_spawn_enemy()
+		var batch := roundi(lerpf(SPAWN_BATCH_START, SPAWN_BATCH_END, progress))
+		for i in mini(batch, cap - _enemies.size()):
+			_spawn_enemy()
 		_spawn_timer = lerpf(SPAWN_INTERVAL_START, SPAWN_INTERVAL_END, progress)
 
 	_crystal_timer -= delta
@@ -369,8 +400,12 @@ func _update_enemies(delta: float) -> void:
 		var dist := to_player.length()
 		e["cd"] = maxf(0.0, float(e["cd"]) - delta)
 
-		if dist > CONTACT_RANGE * 0.6:
-			e["pos"] = pos + to_player / dist * minf(float(e["speed"]) * delta, dist)
+		if dist > ENEMY_MIN_GAP:
+			e["pos"] = pos + to_player / dist * minf(float(e["speed"]) * delta, dist - ENEMY_MIN_GAP)
+		else:
+			# O explorador empurra quem encosta nele, para nenhum inimigo ficar por cima do corpo.
+			var away := -to_player / dist if dist > 0.01 else Vector2.from_angle(_rng.randf() * TAU)
+			e["pos"] = _player_pos + away * ENEMY_MIN_GAP
 
 		if dist <= CONTACT_RANGE and float(e["cd"]) <= 0.0:
 			_enemy_attack(e)
@@ -378,6 +413,22 @@ func _update_enemies(delta: float) -> void:
 	for i in range(_enemies.size() - 1, -1, -1):
 		if not _enemies[i]["alive"]:
 			_enemies.remove_at(i)
+	_separate_enemies()
+
+
+# Afasta inimigos sobrepostos, para que cerquem o explorador em vez de virarem uma pilha só.
+func _separate_enemies() -> void:
+	for i in _enemies.size():
+		for j in range(i + 1, _enemies.size()):
+			var a: Dictionary = _enemies[i]
+			var b: Dictionary = _enemies[j]
+			var delta_pos: Vector2 = b["pos"] - a["pos"]
+			var d := delta_pos.length()
+			if d >= ENEMY_SPACING:
+				continue
+			var push := (delta_pos / d if d > 0.01 else Vector2.RIGHT) * (ENEMY_SPACING - d) * 0.5
+			a["pos"] = a["pos"] - push
+			b["pos"] = b["pos"] + push
 
 
 func _enemy_attack(e: Dictionary) -> void:
@@ -458,17 +509,12 @@ func _draw_enemy(e: Dictionary) -> void:
 
 func _draw_player() -> void:
 	draw_circle(_player_pos, 18.0, Color(0, 0, 0, 0.3))
-	var attacking := _swing_t >= 0.0
-	var facing := _swing_angle if attacking else _facing_dir.angle()
 	var swing_angle := _swing_angle - _half_arc() + _swing_t * _half_arc() * 2.0
-	var body_offset := Vector2(0.0, -absf(sin(_step_phase)) * 3.0)
-	if attacking:
-		var lunge := sin(_swing_t * PI) * 5.0
-		body_offset += Vector2.from_angle(facing) * lunge
+	if _swing_t >= 0.0:
 		_draw_sword_trail(swing_angle)
 	var tint := Color(1, 0.45, 0.45, 1) if _hit_flash > 0.0 else Color.WHITE
-	var feet := _player_pos - _camera + body_offset
-	_warrior.draw(self, feet, facing, swing_angle, _swing_t, _reach() / SWORD_RANGE, tint)
+	var feet := _player_pos - _camera + _body_offset()
+	_warrior.draw(self, feet, _facing_angle(), swing_angle, _swing_t, _reach(), tint)
 	draw_set_transform(-_camera)
 
 
@@ -487,7 +533,7 @@ func _draw_sword_trail(current: float) -> void:
 
 func _draw_attack_debug() -> void:
 	var pivot := _sword_pivot()
-	var facing := _swing_angle if _swing_t >= 0.0 else _facing_dir.angle()
+	var facing := _facing_angle()
 	var start := facing - _half_arc()
 	var end := facing + _half_arc()
 	var color := Color("#6ee7ff")

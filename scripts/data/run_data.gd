@@ -20,19 +20,20 @@ const ABILITIES := [
 ]
 
 # Melhorias oferecidas nas escolhas de 3 cartas ao subir de nível.
+# "max" limita quantas vezes a mesma melhoria pode ser escolhida numa run (sem "max" = sem limite).
 const LEVEL_UPGRADES := [
 	{"id": "force", "name": "Força +1", "desc": "+1 de Força nesta run"},
 	{"id": "vitality", "name": "Vitalidade +1", "desc": "+10 de vida máxima e cura de 10"},
 	{"id": "agility", "name": "Agilidade +1", "desc": "+1 de Agilidade nesta run"},
-	{"id": "harvest", "name": "Garimpeiro", "desc": "Cada orbe rende 1 a mais"},
-	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada criatura derrotada"},
-	{"id": "sword", "name": "Espada veloz", "desc": "+25% de velocidade de ataque da espada"},
-	{"id": "reach", "name": "Espada longa", "desc": "+18 de alcance da espada"},
-	{"id": "arc", "name": "Arco amplo", "desc": "+15° de abertura no golpe da espada"},
-	{"id": "stride", "name": "Passos leves", "desc": "+15% de velocidade de movimento"},
+	{"id": "harvest", "name": "Garimpeiro", "desc": "Cada orbe rende 1 a mais", "max": 3},
+	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada criatura derrotada", "max": 2},
+	{"id": "sword", "name": "Espada veloz", "desc": "+25% de velocidade de ataque da espada", "max": 6},
+	{"id": "reach", "name": "Espada longa", "desc": "+18 de alcance da espada", "max": 4},
+	{"id": "arc", "name": "Arco amplo", "desc": "+15° de abertura no golpe da espada", "max": 4},
+	{"id": "stride", "name": "Passos leves", "desc": "+15% de velocidade de movimento", "max": 4},
 	{"id": "armor", "name": "Couraça", "desc": "+2 de defesa contra ataques"},
-	{"id": "regen", "name": "Regeneração", "desc": "Recupera 0,5 de vida por segundo"},
-	{"id": "wisdom", "name": "Sabedoria", "desc": "Cada cristal dá 1 de XP a mais"},
+	{"id": "regen", "name": "Regeneração", "desc": "Recupera 0,5 de vida por segundo", "max": 4},
+	{"id": "wisdom", "name": "Sabedoria", "desc": "Cada cristal dá 1 de XP a mais", "max": 1},
 ]
 
 # Melhorias permanentes compradas com fragmentos entre as runs.
