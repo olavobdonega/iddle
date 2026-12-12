@@ -115,6 +115,7 @@ func _build_base() -> void:
 	bg.resized.connect(bg.queue_redraw)
 
 	var scroll := ScrollContainer.new()
+	scroll.scroll_deadzone = 12
 	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_base.add_child(scroll)
@@ -173,6 +174,8 @@ func _build_base() -> void:
 
 func _menu_button(parent: Control, caption: String, primary: bool = false) -> Button:
 	var button := Button.new()
+	button.mouse_filter = Control.MOUSE_FILTER_PASS
+	button.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 	button.text = caption
 	button.custom_minimum_size = Vector2(0, 112 if primary else 82)
 	button.add_theme_font_size_override("font_size", 42 if primary else 29)
@@ -414,6 +417,7 @@ func _make_overlay() -> Dictionary:
 	frame.add_child(panel)
 
 	var scroll := ScrollContainer.new()
+	scroll.scroll_deadzone = 12
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(scroll)
 
@@ -589,6 +593,8 @@ func _add_label(parent: Control, text: String, font_size: int, color: Color, ali
 # então nada fica cortado nem força rolagem lateral em telas estreitas.
 func _add_button(parent: Control, text: String) -> Button:
 	var b := Button.new()
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
+	b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 	b.custom_minimum_size = Vector2(0, BUTTON_MIN_HEIGHT)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(b)
