@@ -14,8 +14,7 @@ const POWER_SYSTEM := preload("res://scripts/ui/power_system.gd")
 const REINFORCEMENT_CHANCE := 0.25
 const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
-const STEP_RATE := TAU / 96.0          # fase da passada por pixel andado: um ciclo de 7 quadros a cada 96 px
-const STRIDE_BLEND := 10.0             # rapidez para entrar e sair da animação de caminhada
+const STEP_RATE := TAU / 96.0          # um ciclo de caminhada a cada 96 px andados
 const PICKUP_BASE := 34.0
 const CONTACT_RANGE := 44.0
 const ENEMY_ATTACK_COOLDOWN := 1.3    # segundos entre dois ataques do mesmo inimigo
@@ -66,7 +65,7 @@ const ENEMY_ATK_START := 0.6           # no começo os golpes doem menos: inimig
 var _warrior := WARRIOR_SPRITE.new()
 var _crawler := CRAWLER_SPRITE.new()
 var _step_phase := 0.0
-var _stride := 0.0                      # 0 parado, 1 andando (suavizado)
+var _moving := false
 var _player_pos := SPAWN_POINT
 var _facing_dir := Vector2.RIGHT
 var _drag_active := false
@@ -126,7 +125,7 @@ func _build_floor(index: int) -> void:
 
 	_player_pos = SPAWN_POINT
 	_step_phase = 0.0
-	_stride = 0.0
+	_moving = false
 	_facing_dir = Vector2.RIGHT
 	_drag_active = false
 	_swing_t = -1.0
@@ -298,7 +297,7 @@ func _process(delta: float) -> void:
 
 
 func _move_player(delta: float) -> void:
-	var moving := 0.0
+	_moving = false
 	var offset := _knob - _anchor
 	var length := minf(offset.length(), JOY_RADIUS)
 	if _drag_active and length >= 6.0:
@@ -307,14 +306,13 @@ func _move_player(delta: float) -> void:
 		var speed := PLAYER_SPEED * (1.0 + GameState.speed_bonus)
 		var next_pos := _clamp_world(_player_pos + dir * strength * speed * delta)
 		var distance := _player_pos.distance_to(next_pos)
-		_step_phase = fposmod(_step_phase + distance * STEP_RATE, TAU)
 		_player_pos = next_pos
 		_facing_dir = dir
-		moving = 1.0 if distance > 0.0 else 0.0
-	elif _stride < 0.05:
+		_moving = not is_zero_approx(distance)
+		if _moving:
+			_step_phase = fposmod(_step_phase + distance * STEP_RATE, TAU)
+	if not _moving:
 		_step_phase = 0.0
-	# Ao parar, a passada termina suavemente em vez de congelar no meio.
-	_stride = move_toward(_stride, moving, STRIDE_BLEND * delta)
 
 
 # Direção em que o explorador está virado: a do golpe, se estiver atacando.
@@ -322,9 +320,9 @@ func _facing_angle() -> float:
 	return _swing_angle if _swing_t >= 0.0 else _facing_dir.angle()
 
 
-# Estado da animação do guerreiro (passada, caminhada, golpe e respiração).
+# Estado da animação do explorador.
 func _anim() -> Dictionary:
-	return _warrior.make_anim(_step_phase, _stride, _swing_t)
+	return _warrior.make_anim(_step_phase, _moving, _swing_t)
 
 
 # Setor de acerto do golpe: a área do rastro do ataque em cada direção,

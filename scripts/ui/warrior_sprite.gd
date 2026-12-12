@@ -1,8 +1,9 @@
 extends RefCounted
 
-# Explorador de oito direções. A caminhada usa quadros pintados, e no ataque a lâmina
-# de energia gira a partir da mão da pose. O setor de acerto também desenha o rastro.
+# Explorador de oito direções com poses próprias de repouso e caminhada. No ataque,
+# a lâmina gira a partir da mão e o setor de acerto também desenha o rastro.
 
+const IDLE_ATLAS := preload("res://assets/sprites/warrior_idle.png")
 const WALK_ATLAS := preload("res://assets/sprites/warrior_walk.png")
 const ATTACK_ATLAS := preload("res://assets/sprites/warrior_attack.png")
 const ATTACK_CELL := Vector2(170, 170)
@@ -23,7 +24,10 @@ const SWING_CENTER := Vector2(0, -30.55)
 const SWING_FROM := [-89, -56, -35, 0, -64, -137, -100, -67]
 const SWING_TO := [134, 170, 141, 138, 171, 98, 62, 99]
 const SWING_RADIUS := [48.88, 46.06, 53.11, 54.99, 53.11, 49.35, 57.81, 56.87]
-const WALK_FRAME_SPAN := 0.05
+const WALK_FRAMES := 4
+const LOCOMOTION_CELL := Vector2(160, 160)
+const LOCOMOTION_FEET := Vector2(80, 150)
+const LOCOMOTION_SCALE := 0.72
 
 
 func pose_index(facing: float) -> int:
@@ -32,10 +36,10 @@ func pose_index(facing: float) -> int:
 
 # Estado da animação passado pelo mundo a cada quadro:
 #   step    fase da passada (radianos), avança com a distância percorrida
-#   stride  0 parado, 1 andando (suavizado para entrar e sair da caminhada sem tranco)
+#   moving  indica se houve deslocamento neste quadro
 #   swing   fase do golpe (0 a 1), ou -1 sem golpe
-static func make_anim(step: float, stride: float, swing: float) -> Dictionary:
-	return {"step": step, "stride": stride, "swing": swing}
+static func make_anim(step: float, moving: bool, swing: float) -> Dictionary:
+	return {"step": step, "moving": moving, "swing": swing}
 
 
 # Direção (em radianos) da pose usada para desenhar quem olha para "facing": a arte tem só 8 direções.
@@ -65,8 +69,10 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 	canvas.draw_set_transform(Vector2.ZERO)
 	if swing >= 0.0:
 		_draw_attack(canvas, feet, direction, facing, swing, tint)
+	elif anim["moving"]:
+		_draw_walk(canvas, feet, direction, float(anim["step"]), tint)
 	else:
-		_draw_walk(canvas, feet, direction, anim, tint)
+		_draw_idle(canvas, feet, direction, tint)
 
 
 func _draw_attack(canvas: CanvasItem, feet: Vector2, direction: int, facing: float, swing: float, tint: Color) -> void:
@@ -118,16 +124,19 @@ func _draw_blade(canvas: CanvasItem, grip: Vector2, tip: Vector2, opacity: float
 	canvas.draw_line(base, tip, Color(0.85, 0.98, 1.0, opacity), 2.4, true)
 
 
-func _draw_walk(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dictionary, tint: Color) -> void:
-	const CELL := Vector2(160, 160)
-	const FEET := Vector2(80, 151)
-	const SCALE := 0.72
-	var source := Rect2(Vector2(_walk_frame(anim), direction) * CELL, CELL)
-	canvas.draw_texture_rect_region(WALK_ATLAS, Rect2(feet - FEET * SCALE, CELL * SCALE), source, tint)
+func _draw_walk(canvas: CanvasItem, feet: Vector2, direction: int, step: float, tint: Color) -> void:
+	_draw_locomotion_frame(canvas, WALK_ATLAS, feet, Vector2(_walk_frame(step), direction), tint)
 
 
-func _walk_frame(anim: Dictionary) -> int:
-	const FRAMES := 8
-	if float(anim["stride"]) < WALK_FRAME_SPAN:
-		return 0
-	return floori(fposmod(float(anim["step"]), TAU) / TAU * FRAMES) % FRAMES
+func _draw_idle(canvas: CanvasItem, feet: Vector2, direction: int, tint: Color) -> void:
+	_draw_locomotion_frame(canvas, IDLE_ATLAS, feet, Vector2(direction % 4, 1 if direction >= 4 else 0), tint)
+
+
+func _draw_locomotion_frame(canvas: CanvasItem, atlas: Texture2D, feet: Vector2, cell: Vector2, tint: Color) -> void:
+	var source := Rect2(cell * LOCOMOTION_CELL, LOCOMOTION_CELL)
+	var destination := Rect2(feet - LOCOMOTION_FEET * LOCOMOTION_SCALE, LOCOMOTION_CELL * LOCOMOTION_SCALE)
+	canvas.draw_texture_rect_region(atlas, destination, source, tint)
+
+
+func _walk_frame(step: float) -> int:
+	return floori(fposmod(step, TAU) / TAU * WALK_FRAMES) % WALK_FRAMES
