@@ -3,6 +3,9 @@ extends Control
 # Interface do roguelike: tela base com as melhorias permanentes (orbes), HUD do bioma (tempo, orbes, XP),
 # escolha de poder ao subir de nível, loja de melhorias acessada durante a run, e resumo da run.
 
+const BASE_MENU := preload("res://scripts/ui/base_menu.gd")
+const SETTINGS_PATH := "user://interface.cfg"
+
 const GOLD := Color("#f2c14e")
 const TEXT := Color("#eef0f5")
 const PANEL := Color(0.06, 0.07, 0.10, 0.92)
@@ -21,10 +24,11 @@ const REASON_TEXT := {
 	"desistencia": "Você desistiu da run.",
 }
 
-var _base: Control
-var _base_stats: Label
-var _base_last: Label
+var _base := BASE_MENU.new()
+var _base_dialog: Dictionary = {}
 var _base_meta: VBoxContainer
+var _base_balance: Label
+var _show_hud_powers := true
 
 var _run_layer: Control
 var _world: WorldView
@@ -47,6 +51,10 @@ func _ready() -> void:
 	_upgrade = _make_overlay()
 	_workshop = _make_overlay()
 	_end = _make_overlay()
+	_base_dialog = _make_overlay()
+	var settings := ConfigFile.new()
+	if settings.load(SETTINGS_PATH) == OK:
+		_show_hud_powers = bool(settings.get_value("interface", "show_hud_powers", true))
 
 	GameState.changed.connect(_refresh)
 	GameState.message.connect(_on_message)
@@ -103,184 +111,12 @@ func _panel_style() -> StyleBoxFlat:
 # ---------- Tela base ----------
 
 func _build_base() -> void:
-	_base = Control.new()
-	_base.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_base)
-
-	var bg := Control.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_base.add_child(bg)
-	bg.draw.connect(func() -> void: _draw_menu_space(bg))
-	bg.resized.connect(bg.queue_redraw)
-
-	var scroll := ScrollContainer.new()
-	scroll.scroll_deadzone = 12
-	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_base.add_child(scroll)
-
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 16)
-	scroll.add_child(col)
-
-	var title := _add_label(col, "IDDLE", 78, Color("#c9f6ff"), HORIZONTAL_ALIGNMENT_CENTER)
-	title.add_theme_color_override("font_outline_color", Color("#2268aa"))
-	title.add_theme_constant_override("outline_size", 8)
-	_add_label(col, "O R I N   K A P P A", 24, Color("#9cbcff"), HORIZONTAL_ALIGNMENT_CENTER)
-
-	var hero := TextureRect.new()
-	var atlas := AtlasTexture.new()
-	atlas.atlas = preload("res://assets/sprites/warrior_walk.png")
-	atlas.region = Rect2(0, 0, 248, 288)
-	hero.texture = atlas
-	hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(hero)
-	var fit_hero := func() -> void:
-		hero.custom_minimum_size.y = clampf(_base.size.y * 0.29, 160.0, 420.0)
-	_base.resized.connect(fit_hero)
-	fit_hero.call()
-
-	_base_stats = _add_label(col, "", 24, Color("#bceeff"), HORIZONTAL_ALIGNMENT_CENTER)
-	var start := _menu_button(col, "▶  JOGAR", true)
-	start.pressed.connect(GameState.start_run)
-
-	var upgrades := _menu_button(col, "◆  Melhorias permanentes")
-	var details := VBoxContainer.new()
-	details.add_theme_constant_override("separation", 12)
-	details.visible = false
-	col.add_child(details)
-	_base_meta = VBoxContainer.new()
-	_base_meta.add_theme_constant_override("separation", 12)
-	details.add_child(_base_meta)
-	upgrades.pressed.connect(func() -> void:
-		details.visible = not details.visible
-		if details.visible:
-			_rebuild_meta()
-	)
-
-	var history := _menu_button(col, "★  Progresso da exploração")
-	_base_last = _add_label(col, "", 24, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-	_base_last.visible = false
-	history.pressed.connect(func() -> void: _base_last.visible = not _base_last.visible)
-
-	var playtest := _menu_button(col, "▷  Playtest • 4 min")
-	playtest.pressed.connect(GameState.start_run.bind(true))
-	_add_label(col, "Playtest sem salvar orbes ou compras", 20, Color("#a7b5d7"), HORIZONTAL_ALIGNMENT_CENTER)
-
-
-func _menu_button(parent: Control, caption: String, primary: bool = false) -> Button:
-	var button := Button.new()
-	button.mouse_filter = Control.MOUSE_FILTER_PASS
-	button.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
-	button.text = caption
-	button.custom_minimum_size = Vector2(0, 112 if primary else 82)
-	button.add_theme_font_size_override("font_size", 42 if primary else 29)
-	button.add_theme_color_override("font_color", Color("#e5faff"))
-	button.add_theme_color_override("font_hover_color", Color.WHITE)
-	button.add_theme_color_override("font_pressed_color", Color.WHITE)
-	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
-		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	var art := Control.new()
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(art)
-	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	art.show_behind_parent = true
-	art.draw.connect(func() -> void: _draw_menu_button(art, button, primary))
-	art.resized.connect(art.queue_redraw)
-	button.mouse_entered.connect(art.queue_redraw)
-	button.mouse_exited.connect(art.queue_redraw)
-	button.button_down.connect(art.queue_redraw)
-	button.button_up.connect(art.queue_redraw)
-	button.focus_entered.connect(art.queue_redraw)
-	button.focus_exited.connect(art.queue_redraw)
-	parent.add_child(button)
-	return button
-
-
-func _menu_hex(w: float, h: float, inset: float) -> PackedVector2Array:
-	var cut := minf(h * 0.42, w * 0.12)
-	return PackedVector2Array([
-		Vector2(cut + inset, inset), Vector2(w - cut - inset, inset),
-		Vector2(w - inset, h * 0.5), Vector2(w - cut - inset, h - inset),
-		Vector2(cut + inset, h - inset), Vector2(inset, h * 0.5)
-	])
-
-
-func _draw_menu_button(canvas: Control, button: Button, primary: bool) -> void:
-	var w := canvas.size.x
-	var h := canvas.size.y
-	if w < 30.0 or h < 30.0:
-		return
-	var cyan := Color("#38edff") if primary else Color("#29cfff")
-	var violet := Color("#38edff") if primary else Color("#d47cff")
-	var fill := Color("#073a50") if primary else Color("#10182f")
-	if button.is_hovered() or button.has_focus():
-		fill = fill.lightened(0.12)
-	if button.button_pressed:
-		fill = fill.lightened(0.22)
-	var outline := _menu_hex(w, h, 6.0)
-	canvas.draw_colored_polygon(outline, fill)
-	var closed := outline.duplicate()
-	closed.append(outline[0])
-	canvas.draw_polyline(closed, Color(cyan, 0.10), 12.0, true)
-	canvas.draw_polyline(closed, Color(cyan, 0.22), 7.0, true)
-	var inner := _menu_hex(w, h, 12.0)
-	inner.append(inner[0])
-	canvas.draw_polyline(inner, Color(cyan, 0.35), 1.0, true)
-	for i in range(6):
-		var p := outline[i]
-		var q := outline[(i + 1) % 6]
-		for j in range(12):
-			var f := float(j) / 12.0
-			var next := float(j + 1) / 12.0
-			var c := cyan.lerp(violet, clampf(p.lerp(q, f).x / w, 0.0, 1.0))
-			canvas.draw_line(p.lerp(q, f), p.lerp(q, next), c, 3.0, true)
-	# Reflexos e detalhes tecnológicos nas bordas.
-	var cut := minf(h * 0.42, w * 0.12)
-	canvas.draw_line(Vector2(cut + 16, 10), Vector2(w * 0.36, 10), Color(cyan, 0.85), 2.0, true)
-	canvas.draw_line(Vector2(w * 0.64, h - 10), Vector2(w - cut - 16, h - 10), Color(violet, 0.85), 2.0, true)
-
-
-func _draw_menu_space(canvas: Control) -> void:
-	var w := canvas.size.x
-	var h := canvas.size.y
-	if w <= 0.0 or h <= 0.0:
-		return
-	for i in range(64):
-		var f := float(i) / 63.0
-		var shade := Color("#071026").lerp(Color("#302052"), sin(f * PI))
-		canvas.draw_rect(Rect2(0, h * float(i) / 64.0, w, h / 64.0 + 1.0), shade)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 417
-	for i in range(95):
-		var p := Vector2(rng.randf() * w, rng.randf() * h * 0.65)
-		canvas.draw_circle(p, rng.randf_range(0.7, 2.2), Color(0.65, 0.83, 1.0, rng.randf_range(0.25, 0.85)))
-	var planet := Vector2(w * 0.84, h * 0.25)
-	var radius := w * 0.31
-	for i in range(6):
-		canvas.draw_circle(planet, radius + float(6 - i) * 5.0, Color(0.19, 0.45, 0.95, 0.035))
-	canvas.draw_circle(planet, radius, Color("#346ab4"))
-	canvas.draw_circle(planet + Vector2(radius * 0.13, radius * 0.10), radius * 0.88, Color("#172c66"))
-	canvas.draw_arc(planet, radius, 2.8, 5.2, 64, Color("#83dfff"), 3.0, true)
-	for layer in range(3):
-		var points := PackedVector2Array([Vector2(0, h)])
-		for i in range(13):
-			var x := w * float(i) / 12.0
-			var y := h * (0.42 + float(layer) * 0.10) - rng.randf_range(0.0, h * 0.10)
-			points.append(Vector2(x, y))
-		points.append(Vector2(w, h))
-		canvas.draw_colored_polygon(points, Color("#302950").darkened(float(layer) * 0.23))
-	for i in range(12):
-		var x := rng.randf_range(0.0, w)
-		var y := rng.randf_range(h * 0.57, h * 0.95)
-		var k := rng.randf_range(12.0, 35.0)
-		var p := Vector2(x, y)
-		canvas.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -k), p + Vector2(k * 0.32, -k * 0.25), p + Vector2(k * 0.15, k * 0.4), p + Vector2(-k * 0.25, 0)]), Color("#8051c9"))
-		canvas.draw_line(p + Vector2(0, -k), p + Vector2(k * 0.15, k * 0.4), Color("#d5a4ff"), 1.5, true)
+	_base.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_base.play_requested.connect(GameState.start_run)
+	_base.continue_requested.connect(_show_saved_progress)
+	_base.upgrades_requested.connect(_show_permanent_upgrades)
+	_base.settings_requested.connect(_show_settings)
 
 
 func _show_base() -> void:
@@ -289,11 +125,93 @@ func _show_base() -> void:
 	_hide_upgrades()
 	_hide_workshop()
 	_end["overlay"].visible = false
-	_rebuild_meta()
+	_base_dialog["overlay"].visible = false
 
 
-func _rebuild_meta() -> void:
-	_fill_upgrades(_base_meta, _rebuild_meta)
+func _base_dialog_content(title: String) -> VBoxContainer:
+	var col: VBoxContainer = _base_dialog["col"]
+	_clear(col)
+	_base_dialog["scroll"].scroll_vertical = 0
+	_add_label(col, title, 36, Color("#69e8ff"), HORIZONTAL_ALIGNMENT_LEFT)
+	var back := _add_button(col, "Voltar ao menu")
+	var previous_focus := get_viewport().gui_get_focus_owner()
+	back.pressed.connect(func() -> void:
+		_base_dialog["overlay"].hide()
+		if is_instance_valid(previous_focus):
+			previous_focus.grab_focus()
+	)
+	return col
+
+
+func _open_base_dialog() -> void:
+	_open_overlay(_base_dialog)
+	var back: Button = _base_dialog["col"].get_child(1)
+	back.grab_focus()
+
+
+func _show_saved_progress() -> void:
+	var col := _base_dialog_content("Progresso salvo")
+	_add_label(col, "Orbes guardados: %d\nExpedições iniciadas: %d\nMelhor bioma: %d" % [
+		GameState.orbs, GameState.runs_played, GameState.best_floor
+	], 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	var saved := GameState.last_summary
+	var history := "Nenhuma expedição concluída."
+	if not saved.is_empty():
+		history = "Última expedição (%s)\nNível %d · %d criaturas derrotadas · +%d orbes" % [
+			"vitória" if saved.get("victory", false) else "encerrada",
+			int(saved.get("level", 1)), int(saved.get("kills", 0)), int(saved.get("orbs", 0))
+		]
+	_add_label(col, history, 24, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Orbes e melhorias permanentes passam para a próxima expedição.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	var start := _add_button(col, "Iniciar nova expedição")
+	start.pressed.connect(GameState.start_run)
+	_open_base_dialog()
+
+
+func _show_permanent_upgrades() -> void:
+	var col := _base_dialog_content("Melhorias permanentes")
+	_base_balance = _add_label(col, "", 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	_base_meta = VBoxContainer.new()
+	_base_meta.add_theme_constant_override("separation", 12)
+	col.add_child(_base_meta)
+	_refresh_base_upgrades()
+	_open_base_dialog()
+
+
+func _refresh_base_upgrades() -> void:
+	_base_balance.text = "Orbes disponíveis: %d" % GameState.orbs
+	_fill_upgrades(_base_meta, _refresh_base_upgrades)
+
+
+func _show_settings() -> void:
+	var col := _base_dialog_content("Configurações")
+	var fullscreen := CheckButton.new()
+	fullscreen.text = "Tela cheia"
+	fullscreen.button_pressed = DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	fullscreen.toggled.connect(func(enabled: bool) -> void:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+	)
+	col.add_child(fullscreen)
+
+	var powers := CheckButton.new()
+	powers.text = "Mostrar poderes no HUD"
+	powers.button_pressed = _show_hud_powers
+	powers.toggled.connect(_set_hud_powers)
+	col.add_child(powers)
+
+	_add_label(col, "Playtest · 4 min", 28, Color("#69e8ff"), HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Teste o combate sem salvar orbes ou compras.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	var playtest := _add_button(col, "Iniciar playtest")
+	playtest.pressed.connect(GameState.start_run.bind(true))
+	_open_base_dialog()
+
+
+func _set_hud_powers(enabled: bool) -> void:
+	_show_hud_powers = enabled
+	var settings := ConfigFile.new()
+	settings.set_value("interface", "show_hud_powers", enabled)
+	settings.save(SETTINGS_PATH)
+	_refresh()
 
 
 # Botões das melhorias permanentes, usados na base e na loja da run. "after_buy" redesenha a tela.
@@ -378,6 +296,7 @@ func _on_quit() -> void:
 
 
 func _on_run_started() -> void:
+	_base_dialog["overlay"].hide()
 	_base.visible = false
 	_run_layer.visible = true
 	_end["overlay"].visible = false
@@ -526,7 +445,7 @@ func _on_run_ended(summary: Dictionary) -> void:
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %d\nVida %d/%d   Força %d   Agilidade %d   Espada %d\n%s" % [
+	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %d\nVida %d/%d   Força %d   Agilidade %d   Espada %d" % [
 		GameState.floor_index + 1,
 		GameState.zone()["name"],
 		GameState.time_text(),
@@ -539,24 +458,11 @@ func _refresh() -> void:
 		GameState.run_force,
 		GameState.run_agi,
 		GameState.sword_level + 1,
-		_powers_text(false),
 	]
+	if _show_hud_powers:
+		_hud.text += "\n" + _powers_text(false)
 
-	_base_stats.text = "Orbes: %d    Melhor bioma: %d    Runs: %d" % [
-		GameState.orbs,
-		GameState.best_floor,
-		GameState.runs_played,
-	]
-
-	if GameState.last_summary.is_empty():
-		_base_last.text = "Nenhuma run concluída ainda."
-	else:
-		var s: Dictionary = GameState.last_summary
-		_base_last.text = "Última run: %s. Criaturas %d, +%d orbes." % [
-			"vitória" if s["victory"] else "derrota",
-			int(s["kills"]),
-			int(s.get("orbs", 0)),
-		]
+	_base.set_telemetry(GameState.orbs, GameState.best_floor, GameState.runs_played, int(GameState.last_summary.get("level", 0)))
 
 
 func _on_message(text: String) -> void:
