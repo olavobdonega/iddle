@@ -42,6 +42,8 @@ const LOCOMOTION_FEET := Vector2(80, 150)
 const LOCOMOTION_SCALE := 0.72
 
 
+const LIVE_MODEL := preload("res://scripts/ui/warrior_3d.gd")
+var _model: Node
 var _combined_atlas: Texture2D
 
 
@@ -51,6 +53,18 @@ func _init() -> void:
 		if candidate != null and candidate.get_width() == 2560 and candidate.get_height() == 1280:
 			_combined_atlas = candidate
 
+
+
+func setup(parent: Node) -> void:
+	_model = LIVE_MODEL.new()
+	_model.name = "ProceduralWarrior3D"
+	parent.add_child(_model)
+
+
+func update_visual(delta: float, facing: float, anim: Dictionary) -> void:
+	if is_instance_valid(_model):
+		var swing := float(anim["swing"])
+		_model.animate(delta, pose_angle(facing) if swing >= 0.0 else facing, bool(anim["moving"]), swing, float(anim["step"]))
 
 
 func pose_index(facing: float) -> int:
@@ -90,6 +104,16 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 	var direction := posmod(4 - pose_index(facing), 8)
 	var swing := float(anim["swing"])
 	canvas.draw_set_transform(Vector2.ZERO)
+	if is_instance_valid(_model):
+		var live_texture: Texture2D = _model.texture()
+		if live_texture != null:
+			if swing >= 0.0:
+				var sector := swing_sector(facing)
+				var start := float(sector["from"])
+				var finish := lerpf(start, float(sector["to"]), smoothstep(0.13, 0.85, swing))
+				_draw_trail(canvas, feet + (sector["center"] as Vector2), float(sector["radius"]), start, finish, swing, tint.a)
+			canvas.draw_texture_rect(live_texture, Rect2(feet - LIVE_MODEL.ANCHOR, LIVE_MODEL.DRAW_SIZE), false, tint)
+			return
 	if _combined_atlas != null:
 		_draw_combined(canvas, feet, direction, anim, tint)
 		return

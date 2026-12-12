@@ -98,6 +98,7 @@ func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_powers.setup(self)
+	_warrior.setup(self)
 	GameState.floor_changed.connect(_build_floor)
 	_build_floor(0)
 	_ready_to_play = true
@@ -293,6 +294,7 @@ func _process(delta: float) -> void:
 		if float(_corpses[i]["t"]) <= 0.0:
 			_corpses.remove_at(i)
 	_update_camera()
+	_warrior.update_visual(delta, _facing_angle(), _anim())
 	queue_redraw()
 
 
