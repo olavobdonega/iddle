@@ -19,9 +19,9 @@ const SAVE_PATH := "user://save.json"
 const SAVE_INTERVAL := 30.0
 const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
-# XP para subir de nível: XP_BASE + XP_SCALE * (nível - 1)^XP_GROWTH (6, 7, 9, 15, 25 ... 152 no 10, 950 no 20).
-# Os primeiros níveis são baratos; depois, mais inimigos dão mais cristais, mas cada nível pede bem mais.
-const XP_BASE := 6.0
+# XP para subir de nível: XP_BASE + XP_SCALE * (nível - 1)^XP_GROWTH.
+# A base controla o ritmo inicial; o termo de crescimento pesa mais nos níveis altos.
+const XP_BASE := 9.0
 const XP_SCALE := 0.6
 const XP_GROWTH := 2.5
 const LEVEL_OFFER_GAP := 12.0  # segundos mínimos entre duas telas de melhoria nos níveis altos; extras esperam na fila
@@ -57,7 +57,7 @@ var biome_duration: float = RunData.BIOME_TIME
 var biome_time_left: float = RunData.BIOME_TIME
 var level := 1
 var xp := 0
-var xp_need := 6
+var xp_need := xp_for_level(1)
 var pending_levels := 0
 var run_force := 2
 var run_vit := 3
