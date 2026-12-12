@@ -83,7 +83,6 @@ func _ready() -> void:
 	_action(actions, "CONFIGURAÇÕES", "AJUSTES DE SISTEMA", settings_requested.emit)
 
 	_space(stack, 34)
-	_label(stack, "ESTAÇÃO JABOTICABAL", 16, MUTED, false, HORIZONTAL_ALIGNMENT_CENTER)
 	_space(stack, 8)
 
 
