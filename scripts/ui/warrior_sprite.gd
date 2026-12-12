@@ -24,7 +24,9 @@ const SWING_CENTER := Vector2(0, -30.55)
 const SWING_FROM := [-89, -56, -35, 0, -64, -137, -100, -67]
 const SWING_TO := [134, 170, 141, 138, 171, 98, 62, 99]
 const SWING_RADIUS := [48.88, 46.06, 53.11, 54.99, 53.11, 49.35, 57.81, 56.87]
-const WALK_FRAMES := 4
+# A folha antiga tem 4 colunas; a nova tem 8. Ambas usam células de 160 px.
+const WALK_FRAMES_LEGACY := 4
+const WALK_FRAMES_EXTENDED := 8
 const LOCOMOTION_CELL := Vector2(160, 160)
 const LOCOMOTION_FEET := Vector2(80, 150)
 const LOCOMOTION_SCALE := 0.72
@@ -139,4 +141,7 @@ func _draw_locomotion_frame(canvas: CanvasItem, atlas: Texture2D, feet: Vector2,
 
 
 func _walk_frame(step: float) -> int:
-	return floori(fposmod(step, TAU) / TAU * WALK_FRAMES) % WALK_FRAMES
+	var frames := WALK_FRAMES_LEGACY
+	if WALK_ATLAS.get_width() >= int(LOCOMOTION_CELL.x) * WALK_FRAMES_EXTENDED:
+		frames = WALK_FRAMES_EXTENDED
+	return floori(fposmod(step, TAU) / TAU * frames) % frames
