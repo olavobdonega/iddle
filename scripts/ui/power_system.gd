@@ -854,7 +854,7 @@ func _update_clone(delta: float) -> void:
 			for i in mini(int(_st("clone", "count")), CLONE_CAP - _clones.size()):
 				var pos: Vector2 = w._player_pos + Vector2.from_angle(_rng.randf() * TAU) * 50.0
 				_clones.append({"pos": pos, "t": _st("clone", "duration"), "facing": w._facing_dir.angle(), "swing": -1.0,
-					"cd": 0.3, "step": 0.0, "stride": 0.0})
+					"cd": 0.3, "step": 0.0, "moving": false})
 				_burst(pos, Color(0.6, 0.8, 1.0), 14, 160.0, 0.6)
 				_ring(pos, 10.0, 50.0, 0.4, Color(0.6, 0.8, 1.0))
 	for i in range(_clones.size() - 1, -1, -1):
@@ -886,7 +886,9 @@ func _step_clone(c: Dictionary, delta: float) -> void:
 		moving = true
 	if moving:
 		c["step"] = fposmod(float(c["step"]) + CLONE_SPEED * delta * w.STEP_RATE, TAU)
-	c["stride"] = move_toward(float(c["stride"]), 1.0 if moving else 0.0, w.STRIDE_BLEND * delta)
+	else:
+		c["step"] = 0.0
+	c["moving"] = moving
 	c["pos"] = pos
 	# Golpe de espada: o dano sai no quadro de impacto, como o do explorador.
 	var swing := float(c["swing"])
@@ -1231,7 +1233,7 @@ func _draw_clone(c: CanvasItem, cl: Dictionary) -> void:
 	var pos: Vector2 = cl["pos"]
 	var fade := minf(1.0, float(cl["t"]) / 0.6)
 	c.draw_circle(pos, 18.0, Color(0.4, 0.6, 1.0, 0.18 * fade))
-	var anim: Dictionary = w._warrior.make_anim(float(cl["step"]), float(cl["stride"]), float(cl["swing"]))
+	var anim: Dictionary = w._warrior.make_anim(float(cl["step"]), bool(cl["moving"]), float(cl["swing"]))
 	w._warrior.draw(c, pos - w._camera, float(cl["facing"]), anim, Color(0.5, 0.75, 1.5, 0.55 * fade))
 	c.draw_set_transform(-w._camera)
 
