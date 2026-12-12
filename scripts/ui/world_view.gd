@@ -16,6 +16,10 @@ const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
 const STEP_RATE := TAU / 96.0          # um ciclo de caminhada a cada 96 px andados
 const PICKUP_BASE := 34.0
+const PICKUP_PULL_MIN_TIME := 0.24
+const PICKUP_PULL_MAX_TIME := 0.55
+const PICKUP_PULL_SPEED := 420.0
+const PICKUP_BODY_OFFSET := Vector2(0.0, -28.0)
 const CONTACT_RANGE := 44.0
 const ENEMY_ATTACK_COOLDOWN := 1.3    # segundos entre dois ataques do mesmo inimigo
 const ENEMY_SWING_TIME := 0.5          # duração da animação de ataque; o golpe acerta no quadro de impacto
@@ -283,7 +287,7 @@ func _spawn_item(kind: String, pos: Vector2, life: float) -> void:
 			value = 5
 	var cell := 3 if kind == "sap" else (4 if kind == "orb" else (1 if value == 5 else (2 if value == 10 else 0)))
 	var visual_scale := 1.15 if cell == 1 else (1.3 if cell == 2 else 1.0)
-	_items.append({"kind": kind, "pos": pos, "life": life, "value": value, "cell": cell, "visual_scale": visual_scale, "phase": pos.x * 0.017 + pos.y * 0.013})
+	_items.append({"kind": kind, "pos": pos, "life": life, "value": value, "cell": cell, "visual_scale": visual_scale, "phase": pos.x * 0.017 + pos.y * 0.013, "pulling": false})
 
 
 func _count_permanent(kind: String) -> int:
@@ -526,21 +530,41 @@ func _kill(e: Dictionary) -> void:
 		_spawn_item("orb", pos + Vector2(14.0, 0.0), DROP_LIFE)
 
 
+# Entrou no raio de coleta: o item fica reservado e voa até o peito.
+# A trajetória acompanha o jogador mesmo em movimento; não expira durante a atração.
 func _update_items(delta: float) -> void:
 	var pickup := PICKUP_BASE + GameState.pickup_bonus
+	var pickup_sq := pickup * pickup
+	var target := _player_pos + PICKUP_BODY_OFFSET
 	for i in range(_items.size() - 1, -1, -1):
 		var it := _items[i]
+		if bool(it["pulling"]):
+			var duration := float(it["pull_duration"])
+			var progress := minf(1.0, float(it["pull_progress"]) + delta / duration)
+			it["pull_progress"] = progress
+			# Acelera suavemente e converge para o alvo móvel, sem ultrapassá-lo.
+			var eased := progress * progress * (0.5 + 0.5 * progress)
+			var origin: Vector2 = it["pull_origin"]
+			it["pos"] = origin.lerp(target, eased)
+			if progress >= 1.0:
+				_items.remove_at(i)
+				_collect(String(it["kind"]), int(it.get("value", 1)))
+				if not _can_play():
+					break
+			continue
+
+		var pos: Vector2 = it["pos"]
+		if pos.distance_squared_to(_player_pos) <= pickup_sq:
+			it["pulling"] = true
+			it["pull_origin"] = pos
+			it["pull_progress"] = 0.0
+			it["pull_duration"] = clampf(pos.distance_to(target) / PICKUP_PULL_SPEED, PICKUP_PULL_MIN_TIME, PICKUP_PULL_MAX_TIME)
+			continue
+
 		if float(it["life"]) >= 0.0:
 			it["life"] = float(it["life"]) - delta
 			if float(it["life"]) <= 0.0:
 				_items.remove_at(i)
-				continue
-		var pos: Vector2 = it["pos"]
-		if pos.distance_squared_to(_player_pos) <= pickup * pickup:
-			_items.remove_at(i)
-			_collect(String(it["kind"]), int(it.get("value", 1)))
-			if not _can_play():
-				break
 
 
 func _collect(kind: String, value: int = 1) -> void:
@@ -723,8 +747,12 @@ func _draw() -> void:
 		var shade := _base_color.lightened(0.12) if d["light"] else _base_color.darkened(0.2)
 		draw_circle(d["pos"], d["radius"], shade)
 
+	var flying: Array[Dictionary] = []
 	for it in _items:
-		_draw_item(it)
+		if bool(it["pulling"]):
+			flying.append(it)
+		else:
+			_draw_item(it)
 
 	for c in _corpses:
 		if not visible_circle(c["pos"], 128.0):
@@ -742,6 +770,9 @@ func _draw() -> void:
 
 	_powers.draw_air(self)
 	_draw_player()
+	# Itens atraídos aparecem sobre o personagem até serem absorvidos.
+	for it in flying:
+		_draw_item(it)
 	_powers.draw_over(self)
 	if _show_attack_debug:
 		_draw_attack_debug()
@@ -767,7 +798,11 @@ func _draw_item(it: Dictionary) -> void:
 	var cell := int(it["cell"])
 	var scale_factor := float(it["visual_scale"])
 	var pos := ground
-	if quality_level > 0:
+	if bool(it["pulling"]):
+		# Encolhe no final da trajetória sem adicionar partículas ou comandos de desenho.
+		var progress := float(it["pull_progress"])
+		scale_factor *= lerpf(1.0, 0.38, progress * progress)
+	elif quality_level > 0:
 		pos.y += sin(_item_clock * 2.4 + float(it["phase"])) * 2.5
 	var extent := ITEM_CELL * scale_factor
 	draw_texture_rect_region(ITEM_ATLAS, Rect2(pos - extent * 0.5, extent), Rect2(Vector2(cell * ITEM_CELL.x, 0), ITEM_CELL))
