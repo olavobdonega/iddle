@@ -28,6 +28,11 @@ var clock := 0.0
 var motion := 0.0
 var phase := 0.0
 var turned := false
+const V8_PATH := "res://assets/cavaleiro_v8_jogo.glb"
+var imported_player: AnimationPlayer
+var imported_clips: Dictionary = {}
+var imported_state := ""
+var imported_idle_time := 0.0
 
 func _ready() -> void:
 	viewport = SubViewport.new()
@@ -58,6 +63,9 @@ func _ready() -> void:
 	camera.position = Vector3(0, 5.4, 8)
 	camera.look_at(Vector3(0, 1.4, 0))
 	camera.current = true
+	if _try_import_v8(scene):
+		animate(0.0, 0.0, false, -1.0)
+		return
 	sphere = SphereMesh.new()
 	sphere.radial_segments = 24
 	sphere.rings = 12
@@ -72,6 +80,74 @@ func _ready() -> void:
 	_build_cape()
 	_build_sword()
 	animate(0.0, 0.0, false, -1.0)
+
+# Usa o GLB exportado pelo Blender quando presente. Mantém a V5 como reserva.
+func _try_import_v8(scene: Node3D) -> bool:
+	if not ResourceLoader.exists(V8_PATH, "PackedScene"):
+		return false
+	var packed := ResourceLoader.load(V8_PATH, "PackedScene") as PackedScene
+	if packed == null:
+		return false
+	var holder := _group(scene)
+	var model := packed.instantiate()
+	holder.add_child(model)
+	var player := _find_animation_player(model)
+	if player == null:
+		holder.free()
+		return false
+	var clips: Dictionary = {}
+	for clip in player.get_animation_list():
+		var label := String(clip).get_file().to_lower()
+		if label in ["idle", "walk", "run", "attack"]:
+			clips[label] = StringName(clip)
+	if not (clips.has("idle") and clips.has("walk") and clips.has("attack")):
+		holder.free()
+		return false
+	root = holder
+	imported_player = player
+	imported_clips = clips
+	# Controla a pose pela fase do jogo, não pelo relógio independente do GLB.
+	imported_player.speed_scale = 0.0
+	return true
+
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for child in node.get_children():
+		var result := _find_animation_player(child)
+		if result != null:
+			return result
+	return null
+
+func _animate_v8(delta: float, facing: float, moving: bool, swing: float, step: float) -> void:
+	var yaw := PI / 2.0 - facing
+	if swing >= 0.0 or not turned:
+		root.rotation.y = yaw
+		turned = true
+	else:
+		root.rotation.y = lerp_angle(root.rotation.y, yaw, 1.0 - exp(-delta * 22.0))
+	var state := "idle"
+	if swing >= 0.0:
+		state = "attack"
+	elif moving:
+		state = "walk"
+	var clip: StringName = imported_clips[state]
+	if imported_state != state:
+		imported_player.play(clip)
+		imported_state = state
+		if state == "idle":
+			imported_idle_time = 0.0
+	var duration := imported_player.get_animation(clip).length
+	var at := 0.0
+	if state == "attack":
+		at = clampf(swing, 0.0, 0.9999) * duration
+	elif state == "walk":
+		at = fposmod(step, TAU) / TAU * duration
+	else:
+		imported_idle_time = fposmod(imported_idle_time + delta, maxf(duration, 0.001))
+		at = imported_idle_time
+	imported_player.seek(at, true)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func texture() -> Texture2D:
 	if is_instance_valid(viewport):
@@ -484,6 +560,9 @@ func _orient(node: Node3D,a: Vector3,b: Vector3) -> void:
 
 func animate(delta: float, facing: float, moving: bool, swing: float, step: float = 0.0) -> void:
 	if not is_instance_valid(root):
+		return
+	if is_instance_valid(imported_player):
+		_animate_v8(delta, facing, moving, swing, step)
 		return
 	clock += minf(delta,0.05)
 	motion = lerpf(motion,1.0 if moving else 0.0,1.0-exp(-delta*14.0))
