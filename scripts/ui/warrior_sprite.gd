@@ -44,6 +44,10 @@ const LOCOMOTION_SCALE := 0.72
 
 const LIVE_MODEL := preload("res://scripts/ui/warrior_3d.gd")
 var _model: Node
+var _visual_interval := 1.0 / 30.0
+var _visual_elapsed := 1.0
+var _previous_swing := false
+var _previous_moving := false
 var _combined_atlas: Texture2D
 
 
@@ -61,10 +65,28 @@ func setup(parent: Node) -> void:
 	parent.add_child(_model)
 
 
-func update_visual(delta: float, facing: float, anim: Dictionary) -> void:
+func set_quality(level: int) -> void:
+	var rates := [24.0, 30.0, 45.0, 60.0]
+	_visual_interval = 1.0 / float(rates[clampi(level, 0, 3)])
+	_visual_elapsed = _visual_interval
 	if is_instance_valid(_model):
-		var swing := float(anim["swing"])
-		_model.animate(delta, pose_angle(facing) if swing >= 0.0 else facing, bool(anim["moving"]), swing, float(anim["step"]))
+		_model.set_quality(level)
+
+
+func update_visual(delta: float, facing: float, anim: Dictionary) -> void:
+	if not is_instance_valid(_model):
+		return
+	_visual_elapsed += delta
+	var swing := float(anim["swing"])
+	var moving := bool(anim["moving"])
+	var attacking := swing >= 0.0
+	if _visual_elapsed < _visual_interval and attacking == _previous_swing and moving == _previous_moving:
+		return
+	var elapsed := minf(_visual_elapsed, 0.1)
+	_visual_elapsed = fposmod(_visual_elapsed, _visual_interval) if _visual_elapsed >= _visual_interval else 0.0
+	_previous_swing = attacking
+	_previous_moving = moving
+	_model.animate(elapsed, pose_angle(facing) if attacking else facing, moving, swing, float(anim["step"]))
 
 
 func pose_index(facing: float) -> int:

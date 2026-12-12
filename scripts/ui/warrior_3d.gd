@@ -149,6 +149,19 @@ func _animate_v8(delta: float, facing: float, moving: bool, swing: float, step: 
 	imported_player.seek(at, true)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
+# Reduz o custo do render 3D sem alterar sua dimensão no mundo 2D.
+func set_quality(level: int) -> void:
+	if not is_instance_valid(viewport):
+		return
+	var resolutions := [128, 192, 256, 256]
+	var lod_thresholds := [4.0, 2.0, 1.0, 0.0]
+	var i := clampi(level, 0, 3)
+	var pixels: int = resolutions[i]
+	viewport.size = Vector2i(pixels, pixels)
+	# O Godot usa LODs de malha quando o importador os gerou.
+	viewport.mesh_lod_threshold = float(lod_thresholds[i])
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
 func texture() -> Texture2D:
 	if is_instance_valid(viewport):
 		return viewport.get_texture()

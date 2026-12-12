@@ -93,12 +93,65 @@ var _hurt_grace := 0.0
 var _powers := POWER_SYSTEM.new()       # poderes automáticos da run (scripts/ui/power_system.gd)
 var _ready_to_play := false
 
+# 0 = econômica, 1 = média, 2 = alta, 3 = ultra. Auto usa a carga real.
+const QUALITY_NAMES := ["Baixa", "Média", "Alta", "Ultra"]
+var graphics_mode := 0
+var quality_level := 1
+var _perf_time := 0.0
+var _perf_frames := 0
+var _fast_windows := 0
+var measured_fps := 0
+var _draw_rect_world := Rect2()
+var _visible_enemies := 0
+
+func configure_graphics(mode: int) -> void:
+	graphics_mode = clampi(mode, 0, 4)
+	_perf_time = 0.0
+	_perf_frames = 0
+	_fast_windows = 0
+	_set_quality(1 if graphics_mode == 0 and OS.has_feature("web") else (2 if graphics_mode == 0 else graphics_mode - 1))
+
+func _set_quality(level: int) -> void:
+	quality_level = clampi(level, 0, 3)
+	_warrior.set_quality(quality_level)
+
+func _update_performance(delta: float) -> void:
+	_perf_time += delta
+	_perf_frames += 1
+	if _perf_time < 2.0:
+		return
+	measured_fps = roundi(float(_perf_frames) / maxf(_perf_time, 0.001))
+	_perf_time = 0.0
+	_perf_frames = 0
+	if graphics_mode != 0:
+		return
+	var threshold := 35 if quality_level <= 1 else 45
+	if measured_fps < threshold:
+		_set_quality(quality_level - 1)
+		_fast_windows = 0
+	elif measured_fps >= 56:
+		_fast_windows += 1
+		if _fast_windows >= 5:
+			# Auto não sobe até Ultra: deixa margem para ondas mais densas.
+			_set_quality(mini(2, quality_level + 1))
+			_fast_windows = 0
+	else:
+		_fast_windows = 0
+
+func visible_circle(pos: Vector2, radius: float = 32.0) -> bool:
+	return _draw_rect_world.grow(radius).has_point(pos)
+
+func perf_text() -> String:
+	var fps := measured_fps if measured_fps > 0 else Engine.get_frames_per_second()
+	return "%d FPS · %s%s · %d/%d inimigos" % [fps, "Auto/" if graphics_mode == 0 else "", QUALITY_NAMES[quality_level], _visible_enemies, _enemies.size()]
+
 
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_powers.setup(self)
 	_warrior.setup(self)
+	configure_graphics(graphics_mode)
 	GameState.floor_changed.connect(_build_floor)
 	_build_floor(0)
 	_ready_to_play = true
@@ -135,6 +188,10 @@ func _build_floor(index: int) -> void:
 	_hit_flash = 0.0
 	_sword_timer = 0.0
 	_powers.reset()
+	_perf_time = 0.0
+	_perf_frames = 0
+	_fast_windows = 0
+	measured_fps = 0
 
 	_items.clear()
 	for i in CRYSTAL_BASE_COUNT:
@@ -281,6 +338,7 @@ func _process(delta: float) -> void:
 	if not _can_play():
 		return
 
+	_update_performance(delta)
 	_move_player(delta)
 	_update_sword(delta)
 	_update_powers(delta)
@@ -446,7 +504,7 @@ func _update_items(delta: float) -> void:
 				_items.remove_at(i)
 				continue
 		var pos: Vector2 = it["pos"]
-		if pos.distance_to(_player_pos) <= pickup:
+		if pos.distance_squared_to(_player_pos) <= pickup * pickup:
 			_items.remove_at(i)
 			_collect(String(it["kind"]), int(it.get("value", 1)))
 			if not _can_play():
@@ -583,9 +641,10 @@ func _separate_enemies() -> void:
 						continue
 					var b: Dictionary = _enemies[j]
 					var delta_pos: Vector2 = b["pos"] - a["pos"]
-					var d := delta_pos.length()
-					if d >= ENEMY_SPACING:
+					var d2 := delta_pos.length_squared()
+					if d2 >= ENEMY_SPACING * ENEMY_SPACING:
 						continue
+					var d := sqrt(d2)
 					var push := (delta_pos / d if d > 0.01 else Vector2.RIGHT) * (ENEMY_SPACING - d) * 0.5
 					a["pos"] = a["pos"] - push
 					b["pos"] = b["pos"] + push
@@ -621,9 +680,13 @@ func _update_camera() -> void:
 
 func _draw() -> void:
 	draw_set_transform(-_camera)
+	_draw_rect_world = Rect2(_camera, size)
+	_visible_enemies = 0
 
 	draw_rect(Rect2(Vector2.ZERO, WORLD_SIZE), _base_color)
 	for d in _decor:
+		if not visible_circle(d["pos"], float(d["radius"]) + 2.0):
+			continue
 		var shade := _base_color.lightened(0.12) if d["light"] else _base_color.darkened(0.2)
 		draw_circle(d["pos"], d["radius"], shade)
 
@@ -631,12 +694,17 @@ func _draw() -> void:
 		_draw_item(it)
 
 	for c in _corpses:
+		if not visible_circle(c["pos"], 128.0):
+			continue
 		var fade := float(c["t"]) / DEATH_TIME
 		var tint := Color(0.8, 0.88, 1.0, fade) if c["armored"] else Color(1, 1, 1, fade)
 		_crawler.draw(self, c["pos"], float(c["facing"]), float(c["step"]), -1.0, tint,
 			float(c["scale"]) * lerpf(0.7, 1.0, fade))
 	_powers.draw_ground(self)
 	for e in _enemies:
+		if not visible_circle(e["pos"], maxf(96.0, 80.0 * float(e["data"].get("scale", 1.0)))):
+			continue
+		_visible_enemies += 1
 		_draw_enemy(e)
 
 	_powers.draw_air(self)
@@ -659,7 +727,7 @@ func _draw() -> void:
 # Coletáveis animados, desenhados em coordenadas do mundo.
 func _draw_item(it: Dictionary) -> void:
 	var ground: Vector2 = it["pos"]
-	if not Rect2(_camera, get_viewport_rect().size).grow(48.0).has_point(ground):
+	if not visible_circle(ground, 48.0):
 		return
 	var t := Time.get_ticks_msec() * 0.001 + ground.x * 0.017 + ground.y * 0.013
 	var pos := ground + Vector2(0, sin(t * 2.4) * 2.5)
@@ -681,6 +749,11 @@ func _draw_item(it: Dictionary) -> void:
 			var inner_right := pos + Vector2(4 * width_factor, -4) * scale_factor
 			var inner_bottom := pos + Vector2(0, 8) * scale_factor
 			draw_colored_polygon(PackedVector2Array([top, left, low_left, bottom, low_right, right]), base.darkened(0.3))
+			if quality_level <= 0:
+				draw_colored_polygon(PackedVector2Array([top, left, bottom, inner_bottom]), base.lightened(0.35))
+				draw_colored_polygon(PackedVector2Array([top, inner_bottom, bottom, right]), base)
+				draw_line(top, inner_bottom, base.lightened(0.7), 1.0)
+				return
 			draw_colored_polygon(PackedVector2Array([top, left, inner_left]), base.lightened(0.5))
 			draw_colored_polygon(PackedVector2Array([top, inner_left, inner_right]), base.lightened(0.8))
 			draw_colored_polygon(PackedVector2Array([top, inner_right, right]), base)
@@ -695,8 +768,9 @@ func _draw_item(it: Dictionary) -> void:
 			var pulse := 1.0 + 0.08 * pow(maxf(0.0, sin(t * 4.0)), 4.0)
 			_item_glow(pos, Color("#ff354f"), 21.0)
 			var heart := PackedVector2Array()
-			for i in range(48):
-				var a := TAU * float(i) / 48.0
+			var segments := 24 if quality_level <= 1 else 48
+			for i in segments:
+				var a := TAU * float(i) / float(segments)
 				var x := 16.0 * pow(sin(a), 3.0)
 				var y := -(13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a))
 				heart.append(pos + Vector2(x, y) * 0.85 * pulse)
@@ -714,8 +788,9 @@ func _draw_item(it: Dictionary) -> void:
 			draw_circle(pos + Vector2(-2, -2), 6.5, Color("#80d5ff"), true, -1.0, true)
 			draw_circle(pos + Vector2(-3, -3), 3.5, Color("#e8faff"), true, -1.0, true)
 			var ring := PackedVector2Array()
-			for i in range(33):
-				var a := TAU * float(i) / 32.0
+			var segments := 16 if quality_level <= 1 else 32
+			for i in range(segments + 1):
+				var a := TAU * float(i) / float(segments)
 				ring.append(pos + Vector2(cos(a) * 16.0, sin(a) * 4.5).rotated(-0.6))
 			draw_polyline(ring, Color("#94cfff"), 1.0, true)
 			_item_spark(pos, t, blue.lightened(0.5), 17.0)
@@ -723,12 +798,14 @@ func _draw_item(it: Dictionary) -> void:
 
 
 func _item_glow(pos: Vector2, tint: Color, radius: float) -> void:
-	for i in range(3):
+	for i in (1 if quality_level == 0 else (2 if quality_level == 1 else 3)):
 		var r := radius * (1.0 - float(i) * 0.22)
 		draw_circle(pos, r, Color(tint.r, tint.g, tint.b, 0.055 + float(i) * 0.025))
 
 
 func _item_spark(pos: Vector2, t: float, tint: Color, radius: float) -> void:
+	if quality_level == 0:
+		return
 	var p := pos + Vector2(cos(t), sin(t)) * radius
 	var alpha := 0.45 + 0.45 * sin(t * 3.0)
 	draw_circle(p, 1.3, Color(tint.r, tint.g, tint.b, alpha), true, -1.0, true)
@@ -763,6 +840,9 @@ func _draw_enemy(e: Dictionary) -> void:
 
 func _draw_enemy_hp(e: Dictionary, top: Vector2) -> void:
 	var ratio := clampf(float(e["hp"]) / float(e["max_hp"]), 0.0, 1.0)
+	# Vida cheia é redundante em qualidade econômica/média; chefes continuam visíveis.
+	if quality_level <= 1 and ratio >= 0.999 and float(e["data"].get("scale", 1.0)) <= 1.2:
+		return
 	draw_rect(Rect2(top + Vector2(-18, 0), Vector2(36, 5)), Color(0, 0, 0, 0.5))
 	draw_rect(Rect2(top + Vector2(-18, 0), Vector2(36 * ratio, 5)), Color("#e0572f"))
 

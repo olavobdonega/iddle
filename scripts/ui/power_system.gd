@@ -62,6 +62,11 @@ const SLOW_CAP := 0.7
 
 var w                                   # WorldView
 var _rng := RandomNumberGenerator.new()
+var _fx_rng := RandomNumberGenerator.new()
+const SEARCH_CELL := 160.0
+var _search_grid: Dictionary = {}
+var _search_dirty := true
+
 var _time := 0.0
 var _timers := {}                       # id -> segundos até a próxima ativação
 var _events: Array[Dictionary] = []     # mortes a tratar no quadro seguinte (evita cadeias no mesmo quadro)
@@ -97,10 +102,13 @@ var _tornados: Array[Dictionary] = []
 func setup(world) -> void:
 	w = world
 	_rng.randomize()
+	_fx_rng.randomize()
 
 
 func reset() -> void:
 	_time = 0.0
+	_search_grid.clear()
+	_search_dirty = true
 	_timers.clear()
 	for list in [_events, _rings, _sparks, _beams, _quakes, _projectiles, _bolts, _meteors, _zones, _holes, _blasts,
 			_drones, _tracers, _mines, _eruptions, _clones, _boomerangs, _fields, _cannon_queue, _strikes, _tornados]:
@@ -146,10 +154,38 @@ func _rearm(id: String, seconds: float) -> void:
 	_timers[id] = seconds
 
 
+# Índice compartilhado pelos poderes. Mantém a ordem original e filtra pela
+# distância exata. Recria apenas se algum poder deslocar uma criatura.
+func _search_candidates(pos: Vector2, r: float) -> Array:
+	if w._enemies.size() < 24 or r >= 640.0:
+		return w._enemies
+	if _search_dirty:
+		_search_grid.clear()
+		for i in w._enemies.size():
+			var e: Dictionary = w._enemies[i]
+			var cell := Vector2i((e["pos"] as Vector2) / SEARCH_CELL)
+			if not _search_grid.has(cell):
+				_search_grid[cell] = []
+			_search_grid[cell].append(i)
+		_search_dirty = false
+	var lo := Vector2i((pos - Vector2.ONE * r) / SEARCH_CELL)
+	var hi := Vector2i((pos + Vector2.ONE * r) / SEARCH_CELL)
+	var indexes: Array[int] = []
+	for x in range(lo.x, hi.x + 1):
+		for y in range(lo.y, hi.y + 1):
+			for idx in _search_grid.get(Vector2i(x, y), []):
+				indexes.append(int(idx))
+	indexes.sort()
+	var candidates: Array = []
+	for idx in indexes:
+		candidates.append(w._enemies[idx])
+	return candidates
+
+
 func _in_range(pos: Vector2, r: float) -> Array:
 	var out: Array = []
 	var lim := r + ENEMY_RADIUS
-	for e in w._enemies:
+	for e in _search_candidates(pos, lim):
 		if e["alive"] and (e["pos"] as Vector2).distance_squared_to(pos) <= lim * lim:
 			out.append(e)
 	return out
@@ -157,11 +193,11 @@ func _in_range(pos: Vector2, r: float) -> Array:
 
 func _nearest(pos: Vector2, r: float, exclude: Array = []) -> Dictionary:
 	var best: Dictionary = {}
-	var best_d := r
-	for e in w._enemies:
+	var best_d := r * r
+	for e in _search_candidates(pos, r):
 		if not e["alive"] or exclude.has(e):
 			continue
-		var d := (e["pos"] as Vector2).distance_to(pos)
+		var d := (e["pos"] as Vector2).distance_squared_to(pos)
 		if d <= best_d:
 			best_d = d
 			best = e
@@ -218,17 +254,24 @@ func _ring(pos: Vector2, r0: float, r1: float, dur: float, color: Color, width :
 	_rings.append({"pos": pos, "r0": r0, "r1": r1, "t": 0.0, "dur": dur, "color": color, "width": width})
 
 
+func _particle_cap() -> int:
+	return [90, 180, 270, MAX_PARTICLES][w.quality_level]
+
+
 func _burst(pos: Vector2, color: Color, n: int, speed: float, life := 0.5, size := 3.0) -> void:
-	for i in n:
-		if _sparks.size() >= MAX_PARTICLES:
+	var factors := [0.25, 0.5, 0.75, 1.0]
+	var count := maxi(1, roundi(n * float(factors[w.quality_level]))) if n > 0 else 0
+	for i in count:
+		if _sparks.size() >= _particle_cap():
 			return
-		var v := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(speed * 0.3, speed)
-		_sparks.append({"pos": pos, "vel": v, "t": 0.0, "dur": life * _rng.randf_range(0.6, 1.0), "color": color, "size": size})
+		var v := Vector2.from_angle(_fx_rng.randf() * TAU) * _fx_rng.randf_range(speed * 0.3, speed)
+		_sparks.append({"pos": pos, "vel": v, "t": 0.0, "dur": life * _fx_rng.randf_range(0.6, 1.0), "color": color, "size": size})
 
 
 # ---------- Atualização ----------
 
 func update(delta: float) -> void:
+	_search_dirty = true
 	_time += delta
 	_process_events()
 	if _owned("onda"):
@@ -274,6 +317,8 @@ func update(delta: float) -> void:
 	_update_zones(delta)
 	_update_infection_ticks(delta)
 	_update_fx(delta)
+	if _sparks.size() > _particle_cap():
+		_sparks.resize(_particle_cap())
 
 
 func _update_fx(delta: float) -> void:
@@ -546,8 +591,9 @@ func _update_buraco(delta: float) -> void:
 			if _is_boss(e):
 				speed *= BOSS_PULL_RESIST
 			e["pos"] = w._clamp_world((e["pos"] as Vector2) + to_center / d * minf(speed * delta, d))
-		if _rng.randf() < 0.6:
-			var a := _rng.randf() * TAU
+			_search_dirty = true
+		if _fx_rng.randf() < 0.6 and _sparks.size() < _particle_cap():
+			var a := _fx_rng.randf() * TAU
 			_sparks.append({"pos": pos + Vector2.from_angle(a) * radius * 0.9, "vel": Vector2.from_angle(a + PI) * radius * 1.4,
 				"t": 0.0, "dur": 0.6, "color": Color(0.7, 0.4, 1.0), "size": 3.0})
 		if float(h["t"]) <= 0.0:
@@ -1049,6 +1095,7 @@ func _update_tornado(delta: float) -> void:
 			var swirl := (rel.normalized().rotated(1.2) if rel.length() > 1.0 else Vector2.RIGHT) * float(t["push"]) * delta
 			if not _is_boss(e):
 				e["pos"] = w._clamp_world((e["pos"] as Vector2) + swirl)
+				_search_dirty = true
 		t["tick"] = float(t["tick"]) - delta
 		if float(t["tick"]) <= 0.0:
 			t["tick"] = TORNADO_TICK
@@ -1069,18 +1116,24 @@ func _update_tornado(delta: float) -> void:
 # Por baixo das criaturas: zonas, minas, marcações no chão, campos e buracos.
 func draw_ground(c: CanvasItem) -> void:
 	for z in _zones:
+		if not w.visible_circle(z["pos"], float(z["r"]) + 8.0):
+			continue
 		var life := float(z["t"]) / float(z["dur"])
 		var fire := String(z["kind"]) == "fogo"
 		var col := Color(1.0, 0.45, 0.1) if fire else Color(0.35, 0.8, 0.25)
 		c.draw_circle(z["pos"], float(z["r"]), Color(col, 0.4 * minf(1.0, life * 3.0)))
 		c.draw_arc(z["pos"], float(z["r"]), 0.0, TAU, 24, Color(col, 0.7 * minf(1.0, life * 3.0)), 2.0)
 	for f in _fields:
+		if not w.visible_circle(f["pos"], float(f["radius"]) + 8.0):
+			continue
 		var life := float(f["t"]) / float(f["dur"])
 		var r := float(f["radius"])
 		c.draw_circle(f["pos"], r, Color(0.6, 0.45, 1.0, 0.12 * minf(1.0, life * 4.0)))
 		c.draw_arc(f["pos"], r, _time * 0.8, _time * 0.8 + TAU * 0.8, 40, Color(0.75, 0.6, 1.0, 0.6), 3.0)
 		c.draw_arc(f["pos"], r * 0.6, -_time * 1.2, -_time * 1.2 + TAU * 0.6, 30, Color(0.75, 0.6, 1.0, 0.4), 2.0)
 	for m in _mines:
+		if not w.visible_circle(m["pos"], 24.0):
+			continue
 		var armed := float(m["arm"]) <= 0.0
 		var fade := minf(1.0, float(m["t"]) / 1.5)
 		c.draw_circle(m["pos"], 11.0, Color(0.15, 0.15, 0.18, fade))
@@ -1094,6 +1147,8 @@ func draw_ground(c: CanvasItem) -> void:
 		c.draw_arc(mt["pos"], area, 0.0, TAU, 32, Color(1.0, 0.45, 0.15, 0.8), 2.5)
 		c.draw_arc(mt["pos"], area * (1.0 - p), 0.0, TAU, 32, Color(1.0, 0.8, 0.4, 0.8), 2.0)
 	for s in _strikes:
+		if not w.visible_circle(s["pos"], float(s["area"]) + 8.0):
+			continue
 		var p: float = 1.0 - clampf(float(s["t"]) / CANNON_DELAY, 0.0, 1.0)
 		var area := float(s["area"])
 		c.draw_circle(s["pos"], area, Color(1.0, 0.2, 0.2, 0.1 + 0.15 * p))
@@ -1104,6 +1159,8 @@ func draw_ground(c: CanvasItem) -> void:
 	for er in _eruptions:
 		_draw_eruption(c, er)
 	for h in _holes:
+		if not w.visible_circle(h["pos"], float(h["radius"]) + 8.0):
+			continue
 		var pos: Vector2 = h["pos"]
 		var r := float(h["radius"])
 		c.draw_circle(pos, r, Color(0.35, 0.15, 0.6, 0.1))
@@ -1116,6 +1173,8 @@ func draw_ground(c: CanvasItem) -> void:
 func _draw_eruption(c: CanvasItem, er: Dictionary) -> void:
 	var pos: Vector2 = er["pos"]
 	var area := float(er["area"])
+	if not w.visible_circle(pos, area + 90.0):
+		return
 	if float(er["delay"]) > 0.0:  # aviso antes de brotar
 		var p: float = 1.0 - clampf(float(er["delay"]) / ERUPT_DELAY, 0.0, 1.0)
 		c.draw_arc(pos, area, 0.0, TAU, 24, Color(0.6, 0.9, 1.0, 0.25 + 0.5 * p), 2.0)
@@ -1166,8 +1225,9 @@ func draw_air(c: CanvasItem) -> void:
 			var b := pts[i + 1]
 			var normal := (b - a).orthogonal().normalized()
 			var zig := PackedVector2Array([a])
-			for k in range(1, 4):
-				zig.append(a.lerp(b, k / 4.0) + normal * _rng.randf_range(-10.0, 10.0))
+			var segments := 2 if w.quality_level <= 1 else 4
+			for k in range(1, segments):
+				zig.append(a.lerp(b, float(k) / segments) + normal * _fx_rng.randf_range(-10.0, 10.0))
 			zig.append(b)
 			c.draw_polyline(zig, Color(0.75, 0.85, 1.0, alpha * 0.5), 7.0)
 			c.draw_polyline(zig, Color(1, 1, 1, alpha), 2.5)
@@ -1193,9 +1253,13 @@ func draw_air(c: CanvasItem) -> void:
 	for ring in _rings:
 		var t := float(ring["t"]) / float(ring["dur"])
 		var radius := lerpf(float(ring["r0"]), float(ring["r1"]), 1.0 - (1.0 - t) * (1.0 - t))
+		if not w.visible_circle(ring["pos"], radius + float(ring["width"])):
+			continue
 		var col: Color = ring["color"]
-		c.draw_arc(ring["pos"], radius, 0.0, TAU, 48, Color(col, 1.0 - t), float(ring["width"]))
+		c.draw_arc(ring["pos"], radius, 0.0, TAU, 24 if w.quality_level <= 1 else 48, Color(col, 1.0 - t), float(ring["width"]))
 	for sp in _sparks:
+		if not w.visible_circle(sp["pos"], 12.0):
+			continue
 		var t := float(sp["t"]) / float(sp["dur"])
 		var col: Color = sp["color"]
 		c.draw_circle(sp["pos"], float(sp["size"]) * (1.0 - 0.6 * t), Color(col, 1.0 - t))
@@ -1204,11 +1268,13 @@ func draw_air(c: CanvasItem) -> void:
 func _draw_tornado(c: CanvasItem, t: Dictionary) -> void:
 	var pos: Vector2 = t["pos"]
 	var size := float(t["size"])
+	if not w.visible_circle(pos, size * 3.0):
+		return
 	var fade := minf(1.0, float(t["t"]) / 0.6)
 	var super_cell := _lvl("tornado") >= RunData.POWER_MAX_LEVEL
 	var col := Color(0.55, 0.5, 0.75) if super_cell else Color(0.78, 0.74, 0.66)
 	c.draw_circle(pos + Vector2(0, 6), size * 0.55, Color(0, 0, 0, 0.2 * fade))
-	for i in 7:
+	for i in range(0, 7, 2 if w.quality_level <= 1 else 1):
 		var y := -float(i) * size * 0.3
 		var r := size * (0.3 + 0.1 * i)
 		var x := sin(float(t["spin"]) + i * 0.9) * size * 0.14
@@ -1220,6 +1286,8 @@ func _draw_tornado(c: CanvasItem, t: Dictionary) -> void:
 func _draw_boomerang(c: CanvasItem, b: Dictionary) -> void:
 	var pos: Vector2 = b["pos"]
 	var size := float(b["size"])
+	if not w.visible_circle(pos, size * 1.5):
+		return
 	var huge := _lvl("bumerangue") >= RunData.POWER_MAX_LEVEL
 	var col := Color(0.75, 0.45, 1.0) if huge else Color(0.45, 0.95, 0.9)
 	var a := float(b["spin"])
@@ -1231,6 +1299,8 @@ func _draw_boomerang(c: CanvasItem, b: Dictionary) -> void:
 
 func _draw_clone(c: CanvasItem, cl: Dictionary) -> void:
 	var pos: Vector2 = cl["pos"]
+	if not w.visible_circle(pos, 128.0):
+		return
 	var fade := minf(1.0, float(cl["t"]) / 0.6)
 	c.draw_circle(pos, 18.0, Color(0.4, 0.6, 1.0, 0.18 * fade))
 	var anim: Dictionary = w._warrior.make_anim(float(cl["step"]), bool(cl["moving"]), float(cl["swing"]))

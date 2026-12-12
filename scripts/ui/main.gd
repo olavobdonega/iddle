@@ -29,6 +29,10 @@ var _base_dialog: Dictionary = {}
 var _base_meta: VBoxContainer
 var _base_balance: Label
 var _show_hud_powers := true
+var _graphics_mode := 0
+var _show_fps := true
+var _fps_label: Label
+var _fps_timer := 0.0
 
 var _run_layer: Control
 var _world: WorldView
@@ -55,6 +59,10 @@ func _ready() -> void:
 	var settings := ConfigFile.new()
 	if settings.load(SETTINGS_PATH) == OK:
 		_show_hud_powers = bool(settings.get_value("interface", "show_hud_powers", true))
+		_graphics_mode = clampi(int(settings.get_value("graphics", "mode", 0)), 0, 4)
+		_show_fps = bool(settings.get_value("graphics", "show_fps", true))
+	_world.configure_graphics(_graphics_mode)
+	_fps_label.visible = _show_fps
 
 	GameState.changed.connect(_refresh)
 	GameState.message.connect(_on_message)
@@ -199,6 +207,22 @@ func _show_settings() -> void:
 	powers.toggled.connect(_set_hud_powers)
 	col.add_child(powers)
 
+	_add_label(col, "Desempenho gráfico", 28, Color("#69e8ff"), HORIZONTAL_ALIGNMENT_LEFT)
+	var quality := OptionButton.new()
+	quality.custom_minimum_size.y = 72
+	quality.add_theme_font_size_override("font_size", 27)
+	for title in ["Automática (recomendado)", "Baixa · economia", "Média · equilibrada", "Alta", "Ultra · máximo detalhe"]:
+		quality.add_item(title)
+	quality.select(_graphics_mode)
+	quality.item_selected.connect(_set_graphics_mode)
+	col.add_child(quality)
+	_add_label(col, "A qualidade altera somente efeitos e renderização, não a quantidade de inimigos nem o dano.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	var fps := CheckButton.new()
+	fps.text = "Mostrar FPS e inimigos"
+	fps.button_pressed = _show_fps
+	fps.toggled.connect(_set_show_fps)
+	col.add_child(fps)
+
 	_add_label(col, "Playtest · 4 min", 28, Color("#69e8ff"), HORIZONTAL_ALIGNMENT_LEFT)
 	_add_label(col, "Teste o combate sem salvar orbes ou compras.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	var playtest := _add_button(col, "Iniciar playtest")
@@ -208,10 +232,38 @@ func _show_settings() -> void:
 
 func _set_hud_powers(enabled: bool) -> void:
 	_show_hud_powers = enabled
-	var settings := ConfigFile.new()
-	settings.set_value("interface", "show_hud_powers", enabled)
-	settings.save(SETTINGS_PATH)
+	_save_interface_settings()
 	_refresh()
+
+
+func _set_graphics_mode(mode: int) -> void:
+	_graphics_mode = mode
+	_world.configure_graphics(mode)
+	_save_interface_settings()
+
+
+func _set_show_fps(enabled: bool) -> void:
+	_show_fps = enabled
+	_fps_label.visible = enabled
+	_save_interface_settings()
+
+
+func _save_interface_settings() -> void:
+	var settings := ConfigFile.new()
+	settings.load(SETTINGS_PATH)
+	settings.set_value("interface", "show_hud_powers", _show_hud_powers)
+	settings.set_value("graphics", "mode", _graphics_mode)
+	settings.set_value("graphics", "show_fps", _show_fps)
+	settings.save(SETTINGS_PATH)
+
+
+func _process(delta: float) -> void:
+	if not _show_fps or not GameState.run_active or not _run_layer.visible:
+		return
+	_fps_timer += delta
+	if _fps_timer >= 0.5:
+		_fps_timer = 0.0
+		_fps_label.text = _world.perf_text()
 
 
 # Botões das melhorias permanentes, usados na base e na loja da run. "after_buy" redesenha a tela.
@@ -255,6 +307,8 @@ func _build_run_layer() -> void:
 
 	_hud = _add_label(top, "", 24, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fps_label = _add_label(_hud_box, "FPS · Auto", 19, Color("#69e8ff"), HORIZONTAL_ALIGNMENT_CENTER)
+	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	var toast_margin := MarginContainer.new()
 	toast_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -462,7 +516,8 @@ func _refresh() -> void:
 	if _show_hud_powers:
 		_hud.text += "\n" + _powers_text(false)
 
-	_base.set_telemetry(GameState.orbs, GameState.best_floor, GameState.runs_played, int(GameState.last_summary.get("level", 0)))
+	if _base.visible:
+		_base.set_telemetry(GameState.orbs, GameState.best_floor, GameState.runs_played, int(GameState.last_summary.get("level", 0)))
 
 
 func _on_message(text: String) -> void:
