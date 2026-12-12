@@ -21,8 +21,8 @@ const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
 # XP para subir de nível: XP_BASE + XP_SCALE * (nível - 1)^XP_GROWTH.
 # A base controla o ritmo inicial; o termo de crescimento pesa mais nos níveis altos.
-const XP_BASE := 9.0
-const XP_SCALE := 0.6
+const XP_BASE := 12.0
+const XP_SCALE := 0.7
 const XP_GROWTH := 2.5
 const LEVEL_OFFER_GAP := 12.0  # segundos mínimos entre duas telas de melhoria nos níveis altos; extras esperam na fila
 const LEVEL_OFFER_GAP_STEP := 2.0  # o intervalo cresce 2 s por nível depois do 3º, até LEVEL_OFFER_GAP
