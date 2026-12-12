@@ -8,6 +8,11 @@ const WALK_ATLAS := preload("res://assets/sprites/warrior_walk.png")
 const ATTACK_ATLAS := preload("res://assets/sprites/warrior_attack.png")
 const ATTACK_CELL := Vector2(170, 170)
 const ATTACK_SCALE := 0.69
+# Folha de golpe animado: oito direções e oito quadros, com espada e rastro na arte.
+const ATTACK_ANIM_CELL := Vector2(192, 192)
+const ATTACK_ANIM_FEET := Vector2(96, 182)
+const ATTACK_ANIM_SCALE := 0.65
+const ATTACK_ANIM_FRAMES := 8
 # Pose de combate na ordem da folha: norte, nordeste, leste, sudeste, sul, sudoeste, oeste, noroeste.
 const ATTACK_FEET := [
 	Vector2(84, 149), Vector2(257, 149), Vector2(425, 149), Vector2(596, 151),
@@ -78,6 +83,13 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 
 
 func _draw_attack(canvas: CanvasItem, feet: Vector2, direction: int, facing: float, swing: float, tint: Color) -> void:
+	if ATTACK_ATLAS.get_width() == int(ATTACK_ANIM_CELL.x) * ATTACK_ANIM_FRAMES and ATTACK_ATLAS.get_height() == int(ATTACK_ANIM_CELL.y) * 8:
+		var frame := clampi(floori(swing * ATTACK_ANIM_FRAMES), 0, ATTACK_ANIM_FRAMES - 1)
+		var anim_source := Rect2(Vector2(frame, direction) * ATTACK_ANIM_CELL, ATTACK_ANIM_CELL)
+		var anim_destination := Rect2(feet - ATTACK_ANIM_FEET * ATTACK_ANIM_SCALE, ATTACK_ANIM_CELL * ATTACK_ANIM_SCALE)
+		canvas.draw_texture_rect_region(ATTACK_ATLAS, anim_destination, anim_source, tint)
+		return
+	# Compatibilidade com a folha antiga e sua lâmina procedural.
 	var source := Rect2(Vector2(direction % 4, 1 if direction >= 4 else 0) * ATTACK_CELL, ATTACK_CELL)
 	var sector := swing_sector(facing)
 	var center: Vector2 = feet + (sector["center"] as Vector2)
