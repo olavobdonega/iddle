@@ -1,26 +1,29 @@
 extends RefCounted
 
-# Guerreiro de oito direções. Parado e andando usam warrior_walk.png; o golpe usa warrior_attack.png.
-# Cada folha tem 8 linhas (direções, na ordem de HAND_OFFSET) x 7 quadros. A espada e o rastro
-# já estão desenhados nos quadros, então nada é desenhado por cima. O quadro 3 do ataque é o impacto.
+# Explorador de oito direções. A caminhada usa quadros pintados, e no ataque a lâmina
+# de energia gira a partir da mão da pose. O setor de acerto também desenha o rastro.
 
 const WALK_ATLAS := preload("res://assets/sprites/warrior_walk.png")
 const ATTACK_ATLAS := preload("res://assets/sprites/warrior_attack.png")
-const CELL := Vector2(248.0, 288.0)     # tamanho de cada quadro nas duas folhas
-const FEET := Vector2(124.0, 250.0)     # ponto dos pés dentro de cada quadro
-const FRAMES := 7
-const DRAW_SCALE := 0.47
+const ATTACK_CELL := Vector2(170, 170)
+const ATTACK_SCALE := 0.69
+# Pose de combate na ordem da folha: norte, nordeste, leste, sudeste, sul, sudoeste, oeste, noroeste.
+const ATTACK_FEET := [
+	Vector2(84, 149), Vector2(257, 149), Vector2(425, 149), Vector2(596, 151),
+	Vector2(85, 321), Vector2(253, 323), Vector2(426, 322), Vector2(595, 322),
+]
+const ATTACK_GRIP := [
+	Vector2(115, 93), Vector2(282, 101), Vector2(433, 106), Vector2(569, 96),
+	Vector2(50, 263), Vector2(228, 268), Vector2(431, 268), Vector2(626, 262),
+]
+const BLADE := Color("#65e5ff")
 
-# Área varrida pelo rastro no quadro de impacto (quadro 3), medida na folha de ataque para cada direção.
-# Centro na cintura; ângulos relativos à direção em que o guerreiro olha; raio em pixels da folha.
-const SWING_CENTER := Vector2(0, -65)
+# Mantém o centro, o alcance e a abertura de cada direção do golpe.
+const SWING_CENTER := Vector2(0, -30.55)
 const SWING_FROM := [-89, -56, -35, 0, -64, -137, -100, -67]
 const SWING_TO := [134, 170, 141, 138, 171, 98, 62, 99]
-const SWING_RADIUS := [104, 98, 113, 117, 113, 105, 123, 121]
-const IMPACT_FRAME := 3
-
-# Caminhada
-const WALK_FRAME_SPAN := 0.05           # abaixo disso o guerreiro está parado e mostra o primeiro quadro
+const SWING_RADIUS := [48.88, 46.06, 53.11, 54.99, 53.11, 49.35, 57.81, 56.87]
+const WALK_FRAME_SPAN := 0.05
 
 
 func pose_index(facing: float) -> int:
@@ -45,40 +48,86 @@ func swing_sector(facing: float) -> Dictionary:
 	var pose := pose_index(facing)
 	var base := pose_angle(facing)
 	return {
-		"center": SWING_CENTER * DRAW_SCALE,
-		"radius": float(SWING_RADIUS[pose]) * DRAW_SCALE,
+		"center": SWING_CENTER,
+		"radius": SWING_RADIUS[pose],
 		"from": base + deg_to_rad(SWING_FROM[pose]),
 		"to": base + deg_to_rad(SWING_TO[pose]),
 	}
 
 
 func is_impact_frame(swing: float) -> bool:
-	return swing >= 0.0 and _attack_frame(swing) == IMPACT_FRAME
+	return swing >= 3.0 / 7.0 and swing < 4.0 / 7.0
 
 
 func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, tint: Color) -> void:
-	var pose := pose_index(facing)
+	var direction := posmod(4 - pose_index(facing), 8)
 	var swing := float(anim["swing"])
+	canvas.draw_set_transform(Vector2.ZERO)
 	if swing >= 0.0:
-		_draw_frame(canvas, ATTACK_ATLAS, feet, pose, _attack_frame(swing), tint)
+		_draw_attack(canvas, feet, direction, facing, swing, tint)
 	else:
-		_draw_frame(canvas, WALK_ATLAS, feet, pose, _walk_frame(anim), tint)
+		_draw_walk(canvas, feet, direction, anim, tint)
 
 
-# Golpe: os 7 quadros cobrem a fase de 0 a 1 do golpe.
-func _attack_frame(swing: float) -> int:
-	return clampi(floori(swing * FRAMES), 0, FRAMES - 1)
+func _draw_attack(canvas: CanvasItem, feet: Vector2, direction: int, facing: float, swing: float, tint: Color) -> void:
+	var source := Rect2(Vector2(direction % 4, 1 if direction >= 4 else 0) * ATTACK_CELL, ATTACK_CELL)
+	var sector := swing_sector(facing)
+	var center: Vector2 = feet + (sector["center"] as Vector2)
+	var start := float(sector["from"])
+	var end := float(sector["to"])
+	var radius := float(sector["radius"])
+	var progress := smoothstep(0.13, 0.85, swing)
+	var angle := lerpf(start, end, progress)
+	var direction_vec := Vector2.from_angle(pose_angle(facing))
+	var lunge := direction_vec * sin(swing * PI) * 4.0
+	var grip: Vector2 = feet + lunge + (ATTACK_GRIP[direction] - ATTACK_FEET[direction]) * ATTACK_SCALE
+	var rest := direction_vec.rotated(0.45) * 37.0 + Vector2(0, 16)
+	var extension := smoothstep(0.0, 0.20, swing) * (1.0 - smoothstep(0.80, 1.0, swing))
+	var tip := (grip + rest).lerp(center + Vector2.from_angle(angle) * radius, extension)
+	_draw_trail(canvas, center, radius, start, angle, swing, tint.a)
+
+	var behind := direction == 6
+	if behind:
+		_draw_blade(canvas, grip, tip, tint.a)
+	var body_offset: Vector2 = (source.position - ATTACK_FEET[direction]) * ATTACK_SCALE
+	canvas.draw_texture_rect_region(ATTACK_ATLAS, Rect2(feet + lunge + body_offset, ATTACK_CELL * ATTACK_SCALE), source, tint)
+	if not behind:
+		_draw_blade(canvas, grip, tip, tint.a)
 
 
-# Caminhada: a passada percorre os quadros; parado mostra o primeiro.
+func _draw_trail(canvas: CanvasItem, center: Vector2, radius: float, start: float, angle: float, swing: float, opacity: float) -> void:
+	if angle - start < 0.02:
+		return
+	var alpha := sin(swing * PI) * opacity
+	var points := PackedVector2Array()
+	for i in 33:
+		var heading := lerpf(start, angle, float(i) / 32.0)
+		points.append(center + Vector2.from_angle(heading) * radius)
+	canvas.draw_polyline(points, Color(BLADE, alpha * 0.17), 10.0, true)
+	canvas.draw_polyline(points, Color(BLADE, alpha * 0.68), 2.0, true)
+
+
+func _draw_blade(canvas: CanvasItem, grip: Vector2, tip: Vector2, opacity: float) -> void:
+	var axis := (tip - grip).normalized()
+	var normal := axis.orthogonal()
+	var base := grip + axis * 8.0
+	canvas.draw_line(grip - axis * 4.0, base, Color(0.10, 0.22, 0.30, opacity), 5.0, true)
+	canvas.draw_line(base - normal * 6.0, base + normal * 6.0, Color(BLADE, opacity * 0.85), 2.5, true)
+	canvas.draw_line(base, tip, Color(BLADE, opacity * 0.18), 10.0, true)
+	canvas.draw_line(base, tip, Color(BLADE, opacity * 0.53), 6.0, true)
+	canvas.draw_line(base, tip, Color(0.85, 0.98, 1.0, opacity), 2.4, true)
+
+
+func _draw_walk(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dictionary, tint: Color) -> void:
+	const CELL := Vector2(160, 160)
+	const FEET := Vector2(80, 151)
+	const SCALE := 0.72
+	var source := Rect2(Vector2(_walk_frame(anim), direction) * CELL, CELL)
+	canvas.draw_texture_rect_region(WALK_ATLAS, Rect2(feet - FEET * SCALE, CELL * SCALE), source, tint)
+
+
 func _walk_frame(anim: Dictionary) -> int:
+	const FRAMES := 8
 	if float(anim["stride"]) < WALK_FRAME_SPAN:
 		return 0
 	return floori(fposmod(float(anim["step"]), TAU) / TAU * FRAMES) % FRAMES
-
-
-func _draw_frame(canvas: CanvasItem, atlas: Texture2D, feet: Vector2, pose: int, frame: int, tint: Color) -> void:
-	var source := Rect2(Vector2(frame, pose) * CELL, CELL)
-	var dest := Rect2(feet - FEET * DRAW_SCALE, CELL * DRAW_SCALE)
-	canvas.draw_set_transform(Vector2.ZERO)
-	canvas.draw_texture_rect_region(atlas, dest, source, tint)

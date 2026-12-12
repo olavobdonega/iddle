@@ -327,7 +327,7 @@ func _anim() -> Dictionary:
 	return _warrior.make_anim(_step_phase, _stride, _swing_t)
 
 
-# Setor de acerto do golpe: a área do rastro desenhado na folha de ataque (medida por direção),
+# Setor de acerto do golpe: a área do rastro do ataque em cada direção,
 # mais as melhorias de alcance (raio) e abertura (para os dois lados).
 func _sword_sector() -> Dictionary:
 	var art: Dictionary = _warrior.swing_sector(_facing_angle())
@@ -765,7 +765,7 @@ func _draw_player() -> void:
 	draw_set_transform(-_camera)
 
 
-# Com melhorias de alcance ou abertura, a área de acerto passa do rastro desenhado na folha:
+# Com melhorias de alcance ou abertura, a área de acerto passa do rastro base:
 # esse setor claro mostra a área real no quadro de impacto.
 func _draw_sector(sector: Dictionary, color: Color) -> void:
 	var center: Vector2 = sector["center"]
