@@ -298,18 +298,30 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+# WASD físico (funciona também em teclados com layout diferente de QWERTY).
+# O teclado tem prioridade enquanto uma tecla direcional estiver pressionada.
+func _keyboard_direction() -> Vector2:
+	var horizontal := float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
+	var vertical := float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
+	return Vector2(horizontal, vertical).limit_length(1.0)
+
+
 func _move_player(delta: float) -> void:
 	_moving = false
-	var offset := _knob - _anchor
-	var length := minf(offset.length(), JOY_RADIUS)
-	if _drag_active and length >= 6.0:
-		var dir := offset.normalized()
-		var strength := length / JOY_RADIUS
+	var dir := _keyboard_direction()
+	var strength := dir.length()
+	if is_zero_approx(strength):
+		var offset := _knob - _anchor
+		var length := minf(offset.length(), JOY_RADIUS)
+		if _drag_active and length >= 6.0:
+			dir = offset.normalized()
+			strength = length / JOY_RADIUS
+	if strength > 0.0:
 		var speed := PLAYER_SPEED * (1.0 + GameState.speed_bonus)
-		var next_pos := _clamp_world(_player_pos + dir * strength * speed * delta)
+		var next_pos := _clamp_world(_player_pos + dir.normalized() * strength * speed * delta)
 		var distance := _player_pos.distance_to(next_pos)
 		_player_pos = next_pos
-		_facing_dir = dir
+		_facing_dir = dir.normalized()
 		_moving = not is_zero_approx(distance)
 		if _moving:
 			_step_phase = fposmod(_step_phase + distance * STEP_RATE, TAU)
