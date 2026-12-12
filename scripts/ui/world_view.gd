@@ -103,6 +103,21 @@ var _fast_windows := 0
 var measured_fps := 0
 var _draw_rect_world := Rect2()
 var _visible_enemies := 0
+var _visible_items := 0
+const ITEM_ATLAS := preload("res://assets/sprites/pickups_atlas.svg")
+const ITEM_CELL := Vector2(64.0, 64.0)
+var _item_clock := 0.0
+# 0: adaptativo, 1: manter o 3D, 2: sprite 2D para diagnóstico.
+var character_mode := 0
+var _sprite_fallback := false
+var _critical_windows := 0
+
+func configure_character(mode: int) -> void:
+	character_mode = clampi(mode, 0, 2)
+	_critical_windows = 0
+	_sprite_fallback = character_mode == 2
+	_warrior.set_live_enabled(not _sprite_fallback)
+	_warrior.set_quality(quality_level)
 
 func configure_graphics(mode: int) -> void:
 	graphics_mode = clampi(mode, 0, 4)
@@ -110,10 +125,13 @@ func configure_graphics(mode: int) -> void:
 	_perf_frames = 0
 	_fast_windows = 0
 	_set_quality(1 if graphics_mode == 0 and OS.has_feature("web") else (2 if graphics_mode == 0 else graphics_mode - 1))
+	_warrior.set_quality(quality_level)
 
 func _set_quality(level: int) -> void:
-	quality_level = clampi(level, 0, 3)
-	_warrior.set_quality(quality_level)
+	var next := clampi(level, 0, 3)
+	if next != quality_level:
+		quality_level = next
+		_warrior.set_quality(quality_level)
 
 func _update_performance(delta: float) -> void:
 	_perf_time += delta
@@ -123,6 +141,15 @@ func _update_performance(delta: float) -> void:
 	measured_fps = roundi(float(_perf_frames) / maxf(_perf_time, 0.001))
 	_perf_time = 0.0
 	_perf_frames = 0
+	# Evita insistir no GLB pesado em aparelhos que continuam abaixo de 22 FPS.
+	if character_mode == 0 and not _sprite_fallback and quality_level == 0 and measured_fps < 22:
+		_critical_windows += 1
+		if _critical_windows >= 2:
+			_sprite_fallback = true
+			_warrior.set_live_enabled(false)
+	else:
+		_critical_windows = 0
+	# Não volta ao 3D no meio da partida: evita alternância e travadas de carregamento.
 	if graphics_mode != 0:
 		return
 	var threshold := 35 if quality_level <= 1 else 45
@@ -143,7 +170,7 @@ func visible_circle(pos: Vector2, radius: float = 32.0) -> bool:
 
 func perf_text() -> String:
 	var fps := measured_fps if measured_fps > 0 else Engine.get_frames_per_second()
-	return "%d FPS · %s%s · %d/%d inimigos" % [fps, "Auto/" if graphics_mode == 0 else "", QUALITY_NAMES[quality_level], _visible_enemies, _enemies.size()]
+	return "%d FPS · %s%s · %s\n%d/%d inimigos · %d/%d itens" % [fps, "Auto/" if graphics_mode == 0 else "", QUALITY_NAMES[quality_level], "2D" if _sprite_fallback else "3D", _visible_enemies, _enemies.size(), _visible_items, _items.size()]
 
 
 func _ready() -> void:
@@ -152,6 +179,7 @@ func _ready() -> void:
 	_powers.setup(self)
 	_warrior.setup(self)
 	configure_graphics(graphics_mode)
+	configure_character(character_mode)
 	GameState.floor_changed.connect(_build_floor)
 	_build_floor(0)
 	_ready_to_play = true
@@ -194,6 +222,7 @@ func _build_floor(index: int) -> void:
 	measured_fps = 0
 
 	_items.clear()
+	_item_clock = 0.0
 	for i in CRYSTAL_BASE_COUNT:
 		_spawn_item("crystal", _random_point(), -1.0)
 	for i in SAP_BASE_COUNT:
@@ -252,7 +281,9 @@ func _spawn_item(kind: String, pos: Vector2, life: float) -> void:
 			value = 10
 		elif roll < 0.05:
 			value = 5
-	_items.append({"kind": kind, "pos": pos, "life": life, "value": value})
+	var cell := 3 if kind == "sap" else (4 if kind == "orb" else (1 if value == 5 else (2 if value == 10 else 0)))
+	var visual_scale := 1.15 if cell == 1 else (1.3 if cell == 2 else 1.0)
+	_items.append({"kind": kind, "pos": pos, "life": life, "value": value, "cell": cell, "visual_scale": visual_scale, "phase": pos.x * 0.017 + pos.y * 0.013})
 
 
 func _count_permanent(kind: String) -> int:
@@ -339,6 +370,7 @@ func _process(delta: float) -> void:
 		return
 
 	_update_performance(delta)
+	_item_clock += delta
 	_move_player(delta)
 	_update_sword(delta)
 	_update_powers(delta)
@@ -682,6 +714,7 @@ func _draw() -> void:
 	draw_set_transform(-_camera)
 	_draw_rect_world = Rect2(_camera, size)
 	_visible_enemies = 0
+	_visible_items = 0
 
 	draw_rect(Rect2(Vector2.ZERO, WORLD_SIZE), _base_color)
 	for d in _decor:
@@ -724,91 +757,20 @@ func _draw() -> void:
 		draw_circle(knob, 34.0, Color(1, 1, 1, 0.35))
 
 
-# Coletáveis animados, desenhados em coordenadas do mundo.
+# Atlas pré-renderizado: um único comando de desenho por coletável, com
+# brilho, sombra e facetas já incorporados à textura. Sem geometria por quadro.
 func _draw_item(it: Dictionary) -> void:
 	var ground: Vector2 = it["pos"]
 	if not visible_circle(ground, 48.0):
 		return
-	var t := Time.get_ticks_msec() * 0.001 + ground.x * 0.017 + ground.y * 0.013
-	var pos := ground + Vector2(0, sin(t * 2.4) * 2.5)
-	draw_circle(ground + Vector2(0, 12), 8.0, Color(0, 0, 0, 0.18))
-	match String(it["kind"]):
-		"crystal":
-			var value := int(it.get("value", 1))
-			var base := Color("#49d7ff") if value == 1 else (Color("#b17aff") if value == 5 else Color("#ffc64c"))
-			var scale_factor := 1.0 if value == 1 else (1.15 if value == 5 else 1.3)
-			var width_factor := 0.8 + 0.2 * cos(t * 1.8)
-			_item_glow(pos, base, 18.0 * scale_factor)
-			var top := pos + Vector2(0, -15) * scale_factor
-			var bottom := pos + Vector2(0, 15) * scale_factor
-			var left := pos + Vector2(-9 * width_factor, -4) * scale_factor
-			var right := pos + Vector2(9 * width_factor, -4) * scale_factor
-			var low_left := pos + Vector2(-7 * width_factor, 9) * scale_factor
-			var low_right := pos + Vector2(7 * width_factor, 9) * scale_factor
-			var inner_left := pos + Vector2(-4 * width_factor, -4) * scale_factor
-			var inner_right := pos + Vector2(4 * width_factor, -4) * scale_factor
-			var inner_bottom := pos + Vector2(0, 8) * scale_factor
-			draw_colored_polygon(PackedVector2Array([top, left, low_left, bottom, low_right, right]), base.darkened(0.3))
-			if quality_level <= 0:
-				draw_colored_polygon(PackedVector2Array([top, left, bottom, inner_bottom]), base.lightened(0.35))
-				draw_colored_polygon(PackedVector2Array([top, inner_bottom, bottom, right]), base)
-				draw_line(top, inner_bottom, base.lightened(0.7), 1.0)
-				return
-			draw_colored_polygon(PackedVector2Array([top, left, inner_left]), base.lightened(0.5))
-			draw_colored_polygon(PackedVector2Array([top, inner_left, inner_right]), base.lightened(0.8))
-			draw_colored_polygon(PackedVector2Array([top, inner_right, right]), base)
-			draw_colored_polygon(PackedVector2Array([left, inner_left, inner_bottom, low_left]), base.lightened(0.2))
-			draw_colored_polygon(PackedVector2Array([inner_left, inner_right, inner_bottom]), base.lightened(0.4))
-			draw_colored_polygon(PackedVector2Array([inner_right, right, low_right, inner_bottom]), base.darkened(0.42))
-			draw_colored_polygon(PackedVector2Array([low_left, inner_bottom, bottom]), base)
-			draw_colored_polygon(PackedVector2Array([inner_bottom, low_right, bottom]), base.darkened(0.55))
-			draw_line(top, inner_left, base.lightened(0.85), 1.0, true)
-			_item_spark(pos, t, base, 16.0 * scale_factor)
-		"sap":
-			var pulse := 1.0 + 0.08 * pow(maxf(0.0, sin(t * 4.0)), 4.0)
-			_item_glow(pos, Color("#ff354f"), 21.0)
-			var heart := PackedVector2Array()
-			var segments := 24 if quality_level <= 1 else 48
-			for i in segments:
-				var a := TAU * float(i) / float(segments)
-				var x := 16.0 * pow(sin(a), 3.0)
-				var y := -(13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a))
-				heart.append(pos + Vector2(x, y) * 0.85 * pulse)
-			draw_colored_polygon(heart, Color("#a90d30"))
-			var highlight := PackedVector2Array()
-			for p in heart:
-				highlight.append(pos + (p - pos) * 0.86 + Vector2(-0.6, -1.1))
-			draw_colored_polygon(highlight, Color("#ef354c"))
-			draw_arc(pos + Vector2(-6, -4) * pulse, 4.0 * pulse, PI, PI * 1.55, 12, Color("#ffd6dc"), 2.0, true)
-		"orb":
-			var blue := Color("#438dff")
-			_item_glow(pos, blue, 23.0)
-			draw_circle(pos, 11.0, Color("#153b91"), true, -1.0, true)
-			draw_circle(pos + Vector2(-1, -1), 9.0, Color("#337bdc"), true, -1.0, true)
-			draw_circle(pos + Vector2(-2, -2), 6.5, Color("#80d5ff"), true, -1.0, true)
-			draw_circle(pos + Vector2(-3, -3), 3.5, Color("#e8faff"), true, -1.0, true)
-			var ring := PackedVector2Array()
-			var segments := 16 if quality_level <= 1 else 32
-			for i in range(segments + 1):
-				var a := TAU * float(i) / float(segments)
-				ring.append(pos + Vector2(cos(a) * 16.0, sin(a) * 4.5).rotated(-0.6))
-			draw_polyline(ring, Color("#94cfff"), 1.0, true)
-			_item_spark(pos, t, blue.lightened(0.5), 17.0)
-			_item_spark(pos, t + PI, blue.lightened(0.5), 17.0)
-
-
-func _item_glow(pos: Vector2, tint: Color, radius: float) -> void:
-	for i in (1 if quality_level == 0 else (2 if quality_level == 1 else 3)):
-		var r := radius * (1.0 - float(i) * 0.22)
-		draw_circle(pos, r, Color(tint.r, tint.g, tint.b, 0.055 + float(i) * 0.025))
-
-
-func _item_spark(pos: Vector2, t: float, tint: Color, radius: float) -> void:
-	if quality_level == 0:
-		return
-	var p := pos + Vector2(cos(t), sin(t)) * radius
-	var alpha := 0.45 + 0.45 * sin(t * 3.0)
-	draw_circle(p, 1.3, Color(tint.r, tint.g, tint.b, alpha), true, -1.0, true)
+	_visible_items += 1
+	var cell := int(it["cell"])
+	var scale_factor := float(it["visual_scale"])
+	var pos := ground
+	if quality_level > 0:
+		pos.y += sin(_item_clock * 2.4 + float(it["phase"])) * 2.5
+	var extent := ITEM_CELL * scale_factor
+	draw_texture_rect_region(ITEM_ATLAS, Rect2(pos - extent * 0.5, extent), Rect2(Vector2(cell * ITEM_CELL.x, 0), ITEM_CELL))
 
 
 func _draw_enemy(e: Dictionary) -> void:

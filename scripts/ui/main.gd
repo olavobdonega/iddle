@@ -30,6 +30,7 @@ var _base_meta: VBoxContainer
 var _base_balance: Label
 var _show_hud_powers := true
 var _graphics_mode := 0
+var _character_mode := 0
 var _show_fps := true
 var _fps_label: Label
 var _fps_timer := 0.0
@@ -60,8 +61,10 @@ func _ready() -> void:
 	if settings.load(SETTINGS_PATH) == OK:
 		_show_hud_powers = bool(settings.get_value("interface", "show_hud_powers", true))
 		_graphics_mode = clampi(int(settings.get_value("graphics", "mode", 0)), 0, 4)
+		_character_mode = clampi(int(settings.get_value("graphics", "character_mode", 0)), 0, 2)
 		_show_fps = bool(settings.get_value("graphics", "show_fps", true))
 	_world.configure_graphics(_graphics_mode)
+	_world.configure_character(_character_mode)
 	_fps_label.visible = _show_fps
 
 	GameState.changed.connect(_refresh)
@@ -216,7 +219,16 @@ func _show_settings() -> void:
 	quality.select(_graphics_mode)
 	quality.item_selected.connect(_set_graphics_mode)
 	col.add_child(quality)
-	_add_label(col, "A qualidade altera somente efeitos e renderização, não a quantidade de inimigos nem o dano.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Personagem", 28, Color("#69e8ff"), HORIZONTAL_ALIGNMENT_LEFT)
+	var character := OptionButton.new()
+	character.custom_minimum_size.y = 72
+	character.add_theme_font_size_override("font_size", 25)
+	for title in ["Adaptativo · 3D ou 2D", "Manter cavaleiro 3D V8", "Sprite 2D · teste leve"]:
+		character.add_item(title)
+	character.select(_character_mode)
+	character.item_selected.connect(_set_character_mode)
+	col.add_child(character)
+	_add_label(col, "Adaptativo troca para o sprite antigo se o FPS ficar abaixo de 22 no modo Baixa. XP, inimigos e dano permanecem iguais.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	var fps := CheckButton.new()
 	fps.text = "Mostrar FPS e inimigos"
 	fps.button_pressed = _show_fps
@@ -242,6 +254,12 @@ func _set_graphics_mode(mode: int) -> void:
 	_save_interface_settings()
 
 
+func _set_character_mode(mode: int) -> void:
+	_character_mode = mode
+	_world.configure_character(mode)
+	_save_interface_settings()
+
+
 func _set_show_fps(enabled: bool) -> void:
 	_show_fps = enabled
 	_fps_label.visible = enabled
@@ -253,6 +271,7 @@ func _save_interface_settings() -> void:
 	settings.load(SETTINGS_PATH)
 	settings.set_value("interface", "show_hud_powers", _show_hud_powers)
 	settings.set_value("graphics", "mode", _graphics_mode)
+	settings.set_value("graphics", "character_mode", _character_mode)
 	settings.set_value("graphics", "show_fps", _show_fps)
 	settings.save(SETTINGS_PATH)
 
@@ -350,6 +369,7 @@ func _on_quit() -> void:
 
 
 func _on_run_started() -> void:
+	_world.configure_character(_character_mode)
 	_base_dialog["overlay"].hide()
 	_base.visible = false
 	_run_layer.visible = true

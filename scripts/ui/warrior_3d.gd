@@ -149,12 +149,17 @@ func _animate_v8(delta: float, facing: float, moving: bool, swing: float, step: 
 	imported_player.seek(at, true)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
+func set_render_enabled(enabled: bool) -> void:
+	if is_instance_valid(viewport):
+		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE if enabled else SubViewport.UPDATE_DISABLED
+		viewport.process_mode = Node.PROCESS_MODE_INHERIT if enabled else Node.PROCESS_MODE_DISABLED
+
 # Reduz o custo do render 3D sem alterar sua dimensão no mundo 2D.
 func set_quality(level: int) -> void:
 	if not is_instance_valid(viewport):
 		return
-	var resolutions := [128, 192, 256, 256]
-	var lod_thresholds := [4.0, 2.0, 1.0, 0.0]
+	var resolutions := [96, 160, 256, 256]
+	var lod_thresholds := [8.0, 3.0, 1.0, 0.0]
 	var i := clampi(level, 0, 3)
 	var pixels: int = resolutions[i]
 	viewport.size = Vector2i(pixels, pixels)

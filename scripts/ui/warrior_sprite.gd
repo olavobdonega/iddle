@@ -48,6 +48,8 @@ var _visual_interval := 1.0 / 30.0
 var _visual_elapsed := 1.0
 var _previous_swing := false
 var _previous_moving := false
+var _live_enabled := true
+var _quality_level := 1
 var _combined_atlas: Texture2D
 
 
@@ -65,25 +67,38 @@ func setup(parent: Node) -> void:
 	parent.add_child(_model)
 
 
+func set_live_enabled(enabled: bool) -> void:
+	if enabled == _live_enabled:
+		return
+	_live_enabled = enabled
+	_visual_elapsed = 1.0
+	if is_instance_valid(_model):
+		_model.set_render_enabled(enabled)
+
+
 func set_quality(level: int) -> void:
-	var rates := [24.0, 30.0, 45.0, 60.0]
+	_quality_level = clampi(level, 0, 3)
+	var rates := [15.0, 24.0, 45.0, 60.0]
 	_visual_interval = 1.0 / float(rates[clampi(level, 0, 3)])
 	_visual_elapsed = _visual_interval
-	if is_instance_valid(_model):
+	if is_instance_valid(_model) and _live_enabled:
 		_model.set_quality(level)
 
 
 func update_visual(delta: float, facing: float, anim: Dictionary) -> void:
-	if not is_instance_valid(_model):
+	if not _live_enabled or not is_instance_valid(_model):
 		return
 	_visual_elapsed += delta
 	var swing := float(anim["swing"])
 	var moving := bool(anim["moving"])
 	var attacking := swing >= 0.0
-	if _visual_elapsed < _visual_interval and attacking == _previous_swing and moving == _previous_moving:
+	var interval := _visual_interval
+	if _quality_level == 0:
+		interval = maxf(interval, 0.125 if not attacking and not moving else delta * 1.9)
+	if _visual_elapsed < interval and attacking == _previous_swing and moving == _previous_moving:
 		return
 	var elapsed := minf(_visual_elapsed, 0.1)
-	_visual_elapsed = fposmod(_visual_elapsed, _visual_interval) if _visual_elapsed >= _visual_interval else 0.0
+	_visual_elapsed = 0.0
 	_previous_swing = attacking
 	_previous_moving = moving
 	_model.animate(elapsed, pose_angle(facing) if attacking else facing, moving, swing, float(anim["step"]))
@@ -126,7 +141,7 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 	var direction := posmod(4 - pose_index(facing), 8)
 	var swing := float(anim["swing"])
 	canvas.draw_set_transform(Vector2.ZERO)
-	if is_instance_valid(_model):
+	if _live_enabled and is_instance_valid(_model):
 		var live_texture: Texture2D = _model.texture()
 		if live_texture != null:
 			if swing >= 0.0:
