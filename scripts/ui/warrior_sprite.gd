@@ -5,6 +5,11 @@ extends RefCounted
 
 const IDLE_ATLAS := preload("res://assets/sprites/warrior_idle.png")
 const WALK_ATLAS := preload("res://assets/sprites/warrior_walk.png")
+# Atlas combinado opcional, 16 colunas por 8 linhas: caminhada 0-7 e ataque 8-15.
+const COMBINED_PATH := "res://assets/sprites/warrior_combined.png"
+const COMBINED_CELL := Vector2(160, 160)
+const COMBINED_FEET := Vector2(80, 150)
+const COMBINED_SCALE := 0.88
 const ATTACK_ATLAS := preload("res://assets/sprites/warrior_attack.png")
 const ATTACK_CELL := Vector2(170, 170)
 const ATTACK_SCALE := 0.69
@@ -35,6 +40,17 @@ const WALK_FRAMES_EXTENDED := 8
 const LOCOMOTION_CELL := Vector2(160, 160)
 const LOCOMOTION_FEET := Vector2(80, 150)
 const LOCOMOTION_SCALE := 0.72
+
+
+var _combined_atlas: Texture2D
+
+
+func _init() -> void:
+	if ResourceLoader.exists(COMBINED_PATH):
+		var candidate := ResourceLoader.load(COMBINED_PATH) as Texture2D
+		if candidate != null and candidate.get_width() == 2560 and candidate.get_height() == 1280:
+			_combined_atlas = candidate
+
 
 
 func pose_index(facing: float) -> int:
@@ -74,12 +90,28 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 	var direction := posmod(4 - pose_index(facing), 8)
 	var swing := float(anim["swing"])
 	canvas.draw_set_transform(Vector2.ZERO)
+	if _combined_atlas != null:
+		_draw_combined(canvas, feet, direction, anim, tint)
+		return
 	if swing >= 0.0:
 		_draw_attack(canvas, feet, direction, facing, swing, tint)
 	elif anim["moving"]:
 		_draw_walk(canvas, feet, direction, float(anim["step"]), tint)
 	else:
 		_draw_idle(canvas, feet, direction, tint)
+
+
+# Um único atlas e uma única âncora para repouso, caminhada e ataque.
+func _draw_combined(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dictionary, tint: Color) -> void:
+	var swing := float(anim["swing"])
+	var frame := 15
+	if swing >= 0.0:
+		frame = 8 + clampi(floori(swing * 8.0), 0, 7)
+	elif anim["moving"]:
+		frame = floori(fposmod(float(anim["step"]), TAU) / TAU * 8.0) % 8
+	var source := Rect2(Vector2(frame, direction) * COMBINED_CELL, COMBINED_CELL)
+	var destination := Rect2(feet - COMBINED_FEET * COMBINED_SCALE, COMBINED_CELL * COMBINED_SCALE)
+	canvas.draw_texture_rect_region(_combined_atlas, destination, source, tint)
 
 
 func _draw_attack(canvas: CanvasItem, feet: Vector2, direction: int, facing: float, swing: float, tint: Color) -> void:
