@@ -9,6 +9,9 @@ const V8_BASE := 0.40
 const V8_TIP := 2.072
 const TRAIL_START := 0.26
 const TRAIL_END := 0.73
+# O herói corre: um ciclo do clipe "run" a cada 128 px andados (a 200 px/s dá ~0,64 s, o tamanho do clipe).
+# O passo do mundo marca 96 px por ciclo, então a fase da corrida é reescalada.
+const RUN_STRIDE_SCALE := 96.0 / 128.0
 var viewport: SubViewport
 var root: Node3D
 var body: Node3D
@@ -40,6 +43,8 @@ var imported_player: AnimationPlayer
 var imported_clips: Dictionary = {}
 var imported_state := ""
 var imported_idle_time := 0.0
+var run_phase := 0.0
+var last_step := 0.0
 
 func _ready() -> void:
 	viewport = SubViewport.new()
@@ -208,17 +213,24 @@ func _animate_v8(delta: float, facing: float, moving: bool, swing: float, step: 
 	if swing >= 0.0:
 		state = "attack"
 	elif moving:
-		state = "walk"
+		state = "run" if imported_clips.has("run") else "walk"
 	var clip: StringName = imported_clips[state]
 	if imported_state != state:
 		imported_player.play(clip)
 		imported_state = state
+		last_step = step   # a corrida continua de onde estava, sem salto de fase
 		if state == "idle":
 			imported_idle_time = 0.0
 	var duration := imported_player.get_animation(clip).length
 	var at := 0.0
 	if state == "attack":
 		at = clampf(swing, 0.0, 0.9999) * duration
+	elif state == "run":
+		# Acumula a variação do passo (que dá a volta em TAU) para a fase não pular no recomeço do ciclo.
+		var advance := fposmod(step - last_step + PI, TAU) - PI
+		last_step = step
+		run_phase = fposmod(run_phase + advance * RUN_STRIDE_SCALE, TAU)
+		at = run_phase / TAU * duration
 	elif state == "walk":
 		at = fposmod(step, TAU) / TAU * duration
 	else:
