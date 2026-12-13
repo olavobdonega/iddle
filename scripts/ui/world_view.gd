@@ -49,14 +49,11 @@ const EDGE_MARGIN := 80.0
 const CRYSTAL_BASE_COUNT := 6          # cristais no início do bioma
 const CRYSTAL_CAP := 12               # máximo de cristais espalhados ao mesmo tempo
 const CRYSTAL_INTERVAL := 10.0        # segundos entre cristais novos
-const CRYSTAL_DROP_MIN := 2           # cristais soltos por criatura derrotada
-const CRYSTAL_DROP_MAX := 3
-const CRYSTAL_SCATTER := 18.0         # espalhamento dos cristais em volta do ponto da morte
 const SAP_BASE_COUNT := 2
 const SAP_CAP := 3
 const SAP_INTERVAL := 30.0
 const DROP_LIFE := 30.0                # itens soltos por inimigos somem se não forem coletados a tempo
-const ORB_DROP_CHANCE := 0.05          # chance de um inimigo também soltar um orbe
+const ORB_DROP_CHANCE := 0.02          # chance de um inimigo também soltar um orbe
 const ENEMIES_START := 6               # inimigos vivos ao mesmo tempo no início do bioma
 const ENEMIES_END := 120               # e no fim
 const SPAWN_INTERVAL_START := 1.4
@@ -523,9 +520,7 @@ func _kill(e: Dictionary) -> void:
 		"scale": float(e["data"].get("scale", 1.0)), "armored": e["armored"], "t": DEATH_TIME})
 	GameState.enemy_killed(e["data"])
 	var pos: Vector2 = e["pos"]
-	for i in _rng.randi_range(CRYSTAL_DROP_MIN, CRYSTAL_DROP_MAX):
-		var scatter := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.0, CRYSTAL_SCATTER)
-		_spawn_item("crystal", pos + scatter, DROP_LIFE)
+	_spawn_item("crystal", pos, DROP_LIFE)
 	if _rng.randf() < ORB_DROP_CHANCE:
 		_spawn_item("orb", pos + Vector2(14.0, 0.0), DROP_LIFE)
 

@@ -2,7 +2,7 @@ class_name RunData
 extends RefCounted
 
 # Dados do roguelike: regras de cada bioma, poderes (escolhidos ao subir de nível com cristais, valem
-# só na run) e melhorias permanentes (compradas com orbes, valem em todas as runs).
+# só na run) e melhorias da sessão (compradas com orbes, valem em todas as runs).
 # Todo o balanceamento dos poderes está em POWER_STATS.
 
 const FLOOR_COUNT := 5          # biomas planejados no total
@@ -206,7 +206,7 @@ static func _num(v: float) -> String:
 const HEAL_OPTION := {"id": "heal", "name": "Fôlego", "desc": "Recupera metade da vida máxima"}
 const HEAL_FRACTION := 0.5
 
-# Melhorias permanentes compradas com orbes, na base ou na loja durante a run. Valem em todas as runs.
+# Melhorias da sessão compradas com orbes, na base ou na loja durante a run. Valem em todas as runs.
 # Custo do próximo nível = "cost" x (nível atual + 1); "max" é o nível máximo.
 const UPGRADES := [
 	{"id": "force", "name": "Força", "desc": "+1 de Força (mais dano de espada e poderes)", "cost": 15, "max": 10},

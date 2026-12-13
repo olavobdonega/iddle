@@ -1,6 +1,6 @@
 extends Control
 
-# Interface do roguelike: tela base com as melhorias permanentes (orbes), HUD do bioma (tempo, orbes, XP),
+# Interface do roguelike: tela base com as melhorias da sessão (orbes), HUD do bioma (tempo, orbes, XP),
 # escolha de poder ao subir de nível, loja de melhorias acessada durante a run, e resumo da run.
 
 const BASE_MENU := preload("res://scripts/ui/base_menu.gd")
@@ -125,8 +125,8 @@ func _build_base() -> void:
 	add_child(_base)
 	_base.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_base.play_requested.connect(GameState.start_run)
-	_base.continue_requested.connect(_show_saved_progress)
-	_base.upgrades_requested.connect(_show_permanent_upgrades)
+	_base.continue_requested.connect(_show_session_progress)
+	_base.upgrades_requested.connect(_show_session_upgrades)
 	_base.settings_requested.connect(_show_settings)
 
 
@@ -160,8 +160,8 @@ func _open_base_dialog() -> void:
 	back.grab_focus()
 
 
-func _show_saved_progress() -> void:
-	var col := _base_dialog_content("Progresso salvo")
+func _show_session_progress() -> void:
+	var col := _base_dialog_content("Progresso da sessão")
 	_add_label(col, "Orbes guardados: %d\nExpedições iniciadas: %d\nMelhor bioma: %d" % [
 		GameState.orbs, GameState.runs_played, GameState.best_floor
 	], 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
@@ -173,14 +173,14 @@ func _show_saved_progress() -> void:
 			int(saved.get("level", 1)), int(saved.get("kills", 0)), int(saved.get("orbs", 0))
 		]
 	_add_label(col, history, 24, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
-	_add_label(col, "Orbes e melhorias permanentes passam para a próxima expedição.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Orbes e compras valem entre expedições. Fechar ou recarregar a página zera o progresso.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	var start := _add_button(col, "Iniciar nova expedição")
 	start.pressed.connect(GameState.start_run)
 	_open_base_dialog()
 
 
-func _show_permanent_upgrades() -> void:
-	var col := _base_dialog_content("Melhorias permanentes")
+func _show_session_upgrades() -> void:
+	var col := _base_dialog_content("Melhorias da sessão")
 	_base_balance = _add_label(col, "", 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	_base_meta = VBoxContainer.new()
 	_base_meta.add_theme_constant_override("separation", 12)
@@ -285,7 +285,7 @@ func _process(delta: float) -> void:
 		_fps_label.text = _world.perf_text()
 
 
-# Botões das melhorias permanentes, usados na base e na loja da run. "after_buy" redesenha a tela.
+# Botões das melhorias da sessão, usados na base e na loja da run. "after_buy" redesenha a tela.
 func _fill_upgrades(parent: Control, after_buy: Callable) -> void:
 	_clear(parent)
 	for upgrade in RunData.UPGRADES:
@@ -474,14 +474,14 @@ func _show_workshop() -> void:
 	var col: VBoxContainer = _workshop["col"]
 	_clear(col)
 	_add_label(col, "Loja", 40, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
-	_add_label(col, "Orbes ficam guardados entre as runs. Os poderes vêm dos níveis (cristais).",
+	_add_label(col, "Orbes e compras duram até fechar ou recarregar a página. Cristais dão níveis e poderes.",
 		24, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	_shop_status = _add_label(col, "", 28, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 
 	var back_to_run := _add_button(col, "Voltar à batalha")
 	back_to_run.pressed.connect(GameState.close_workshop)
 
-	_add_label(col, "Melhorias permanentes", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(col, "Melhorias da sessão", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	_shop_list = VBoxContainer.new()
 	_shop_list.add_theme_constant_override("separation", 12)
 	col.add_child(_shop_list)

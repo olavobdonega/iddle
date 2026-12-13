@@ -1,9 +1,9 @@
 extends Node
 
-# Estado do roguelike. Orbes e melhorias permanentes são salvos; a run atual é volátil.
+# Estado do roguelike. O progresso fica apenas na memória enquanto o jogo estiver aberto.
 # O bioma é vencido sobrevivendo até o tempo acabar.
 # Criaturas derrotadas soltam cristais (XP da run: cada nível escolhe ou melhora um poder, só nesta run)
-# e, às vezes, orbes (guardados entre as runs: compram melhorias permanentes).
+# e, às vezes, orbes (guardados entre as runs: compram melhorias da sessão).
 
 signal changed
 signal message(text: String)
@@ -15,8 +15,6 @@ signal level_offer_closed
 signal workshop_opened
 signal workshop_closed
 
-const SAVE_PATH := "user://save.json"
-const SAVE_INTERVAL := 30.0
 const SAP_HEAL := 15.0
 const HP_PER_VIT := 10.0
 # XP para subir de nível: XP_BASE + XP_SCALE * (nível - 1)^XP_GROWTH.
@@ -26,7 +24,6 @@ const XP_SCALE := 0.7
 const XP_GROWTH := 2.5
 const LEVEL_OFFER_GAP := 12.0  # segundos mínimos entre duas telas de melhoria nos níveis altos; extras esperam na fila
 const LEVEL_OFFER_GAP_STEP := 2.0  # o intervalo cresce 2 s por nível depois do 3º, até LEVEL_OFFER_GAP
-const FRAGMENT_ORBS := 5   # saves antigos: cada fragmento vira 5 orbes
 const MAGNET_BONUS := 40.0
 const REACH_STEP := 18.0
 const ARC_STEP := 15.0     # graus
@@ -37,11 +34,11 @@ const LIFESTEAL_STEP := 5.0
 const SWORD_BASE_COOLDOWN := 0.9      # segundos entre golpes da espada, sem melhorias
 const SWORD_SPEED_STEP := 0.25        # cada melhoria de espada aumenta a velocidade em 25%
 
-# Progresso salvo
+# Progresso da sessão
 var orbs := 0                       # moeda guardada entre as runs
 var best_floor := 0
 var runs_played := 0
-var upgrades: Dictionary = {}       # id da melhoria permanente -> nível comprado
+var upgrades: Dictionary = {}       # id da melhoria da sessão -> nível comprado
 var last_summary: Dictionary = {}
 
 # Run atual (não é salva)
@@ -76,16 +73,10 @@ var xp_per_crystal := 1     # XP por cristal coletado
 var owned_powers: Dictionary = {}    # id do poder -> nível atual nesta run (1 a POWER_MAX_LEVEL)
 var _playtest_backup: Dictionary = {}  # o playtest não muda o progresso: orbes e melhorias voltam no fim
 
-var _save_timer := 0.0
 var _offer_cooldown := 0.0
 var _emit_timer := 0.0
 var _dirty := false             # há mudança a mostrar no HUD (agrupada, para não reconstruir o HUD a cada morte)
 var _kill_msg_at := 0           # instante (ms) do último aviso de criatura derrotada
-
-
-func _ready() -> void:
-	load_game()
-	save_game()
 
 
 # ---------- Atributos da run ----------
@@ -135,7 +126,7 @@ func start_run(playtest := false) -> void:
 	pending_levels = 0
 	_offer_cooldown = 0.0
 	owned_powers.clear()
-	_apply_permanent()
+	_apply_upgrades()
 	hp = max_hp()
 	if not playtest_run:
 		runs_played += 1
@@ -161,16 +152,15 @@ func end_run(victory: bool, reason := "") -> void:
 	if playtest_run:
 		orbs = int(_playtest_backup["orbs"])
 		upgrades = _playtest_backup["upgrades"]
-		_apply_permanent()
+		_apply_upgrades()
 	else:
 		best_floor = maxi(best_floor, floors_cleared)
 		last_summary = summary
-		save_game()
 	run_ended.emit(summary)
 	changed.emit()
 
 
-# Abre a loja de melhorias permanentes. Pausa o mundo enquanto ela estiver aberta.
+# Abre a loja de melhorias da sessão. Pausa o mundo enquanto ela estiver aberta.
 func open_workshop() -> void:
 	if paused or not run_active:
 		return
@@ -199,7 +189,7 @@ func collect_sap() -> void:
 	changed.emit()
 
 
-# Orbe: moeda guardada entre as runs, compra melhorias permanentes.
+# Orbe: moeda guardada entre as runs, compra melhorias da sessão.
 func collect_orb() -> void:
 	orbs += 1 + harvest_bonus
 	run_orbs += 1 + harvest_bonus
@@ -297,7 +287,7 @@ func _power_options() -> Array:
 	return options
 
 
-# ---------- Melhorias permanentes ----------
+# ---------- Melhorias da sessão ----------
 
 func upgrade_level(id: String) -> int:
 	return int(upgrades.get(id, 0))
@@ -312,7 +302,7 @@ func upgrade_maxed(id: String) -> bool:
 	return upgrade_level(id) >= int(_find_upgrade(id)["max"])
 
 
-# Compra o próximo nível de uma melhoria permanente com orbes. Vale na hora, inclusive no meio da run.
+# Compra o próximo nível de uma melhoria da sessão com orbes. Vale na hora, inclusive no meio da run.
 func buy_upgrade(id: String) -> bool:
 	var data := _find_upgrade(id)
 	if data.is_empty() or upgrade_maxed(id):
@@ -324,17 +314,16 @@ func buy_upgrade(id: String) -> bool:
 	orbs -= cost
 	upgrades[id] = upgrade_level(id) + 1
 	var old_max := max_hp()
-	_apply_permanent()
+	_apply_upgrades()
 	if run_active:
 		hp = minf(max_hp(), hp + maxf(0.0, max_hp() - old_max))
-	save_game()
 	message.emit("%s nível %d!" % [data["name"], upgrade_level(id)])
 	changed.emit()
 	return true
 
 
-# Atributos que vêm das melhorias permanentes.
-func _apply_permanent() -> void:
+# Atributos que vêm das melhorias da sessão.
+func _apply_upgrades() -> void:
 	run_force = 2 + upgrade_level("force")
 	run_vit = 3 + upgrade_level("vitality")
 	run_agi = 1 + upgrade_level("agility")
@@ -383,54 +372,3 @@ func _process(delta: float) -> void:
 		_emit_timer = 0.0
 		_dirty = false
 		changed.emit()
-
-	_save_timer += delta
-	if _save_timer >= SAVE_INTERVAL:
-		_save_timer = 0.0
-		save_game()
-
-
-# ---------- Salvamento (orbes e melhorias permanentes) ----------
-
-func save_game() -> void:
-	# Durante o playtest, salva o progresso de antes dele.
-	var in_playtest := run_active and playtest_run
-	var data := {
-		"orbs": int(_playtest_backup["orbs"]) if in_playtest else orbs,
-		"best_floor": best_floor,
-		"runs_played": runs_played,
-		"upgrades": _playtest_backup["upgrades"] if in_playtest else upgrades,
-		"last_summary": last_summary,
-	}
-	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if file:
-		file.store_string(JSON.stringify(data))
-
-
-func load_game() -> void:
-	if not FileAccess.file_exists(SAVE_PATH):
-		return
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return
-
-	best_floor = int(parsed.get("best_floor", 0))
-	runs_played = int(parsed.get("runs_played", 0))
-	# Saves antigos tinham fragmentos e melhorias "meta": viram orbes e níveis das melhorias novas.
-	orbs = int(parsed.get("orbs", int(parsed.get("fragments", 0)) * FRAGMENT_ORBS))
-
-	upgrades.clear()
-	var saved: Dictionary = parsed.get("upgrades", parsed.get("meta", {}))
-	for key in saved.keys():
-		var data := _find_upgrade(String(key))
-		if not data.is_empty():
-			upgrades[String(key)] = clampi(int(saved[key]), 0, int(data["max"]))
-
-	var saved_last: Dictionary = parsed.get("last_summary", {})
-	last_summary = saved_last
-	_apply_permanent()
-
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
-		save_game()
