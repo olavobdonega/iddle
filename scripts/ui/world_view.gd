@@ -173,7 +173,7 @@ func visible_circle(pos: Vector2, radius: float = 32.0) -> bool:
 	return _draw_rect_world.grow(radius).has_point(pos)
 
 func perf_text() -> String:
-	var fps := measured_fps if measured_fps > 0 else Engine.get_frames_per_second()
+	var fps := measured_fps if measured_fps > 0 else roundi(Engine.get_frames_per_second())
 	return "%d FPS · %s%s · %s\n%d/%d inimigos · %d/%d itens" % [fps, "Auto/" if graphics_mode == 0 else "", QUALITY_NAMES[quality_level], "2D" if _sprite_fallback else "3D", _visible_enemies, _enemies.size(), _visible_items, _items.size()]
 
 

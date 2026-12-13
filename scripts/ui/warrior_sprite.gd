@@ -27,7 +27,9 @@ const ATTACK_GRIP := [
 	Vector2(115, 93), Vector2(282, 101), Vector2(433, 106), Vector2(569, 96),
 	Vector2(50, 263), Vector2(228, 268), Vector2(431, 268), Vector2(626, 262),
 ]
-const BLADE := Color("#65e5ff")
+const BLADE := Color("#12edff")
+const TIP := Color("#a85aff")
+const CORE := Color("#e4fcff")
 
 # Mantém o centro, o alcance e a abertura de cada direção do golpe.
 const SWING_CENTER := Vector2(0, -30.55)
@@ -46,7 +48,7 @@ const LIVE_MODEL := preload("res://scripts/ui/warrior_3d.gd")
 var _model: Node
 var _visual_interval := 1.0 / 30.0
 var _visual_elapsed := 1.0
-var _previous_swing := false
+var _previous_swing := -1.0
 var _previous_moving := false
 var _live_enabled := true
 var _quality_level := 1
@@ -95,11 +97,14 @@ func update_visual(delta: float, facing: float, anim: Dictionary) -> void:
 	var interval := _visual_interval
 	if _quality_level == 0:
 		interval = maxf(interval, 0.125 if not attacking and not moving else delta * 1.9)
-	if _visual_elapsed < interval and attacking == _previous_swing and moving == _previous_moving:
+	# Mesmo em qualidade baixa, exibe a passagem pelo impacto do golpe.
+	var crossed_impact := _previous_swing < 0.5 and swing >= 0.5
+	var same_pose := attacking == (_previous_swing >= 0.0) and moving == _previous_moving
+	if _visual_elapsed < interval and same_pose and not crossed_impact:
 		return
 	var elapsed := minf(_visual_elapsed, 0.1)
 	_visual_elapsed = 0.0
-	_previous_swing = attacking
+	_previous_swing = swing
 	_previous_moving = moving
 	_model.animate(elapsed, pose_angle(facing) if attacking else facing, moving, swing, float(anim["step"]))
 
@@ -141,16 +146,17 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 	var direction := posmod(4 - pose_index(facing), 8)
 	var swing := float(anim["swing"])
 	canvas.draw_set_transform(Vector2.ZERO)
+	var live_texture: Texture2D
 	if _live_enabled and is_instance_valid(_model):
-		var live_texture: Texture2D = _model.texture()
-		if live_texture != null:
-			if swing >= 0.0:
-				var sector := swing_sector(facing)
-				var start := float(sector["from"])
-				var finish := lerpf(start, float(sector["to"]), smoothstep(0.13, 0.85, swing))
-				_draw_trail(canvas, feet + (sector["center"] as Vector2), float(sector["radius"]), start, finish, swing, tint.a)
-			canvas.draw_texture_rect(live_texture, Rect2(feet - LIVE_MODEL.ANCHOR, LIVE_MODEL.DRAW_SIZE), false, tint)
-			return
+		live_texture = _model.texture()
+	if swing >= 0.0 and (live_texture == null or _model.trail == null):
+		var sector := swing_sector(facing)
+		var start := float(sector["from"])
+		var finish := lerpf(start, float(sector["to"]), smoothstep(0.13, 0.85, swing))
+		_draw_trail(canvas, feet + (sector["center"] as Vector2), float(sector["radius"]), start, finish, swing, tint.a)
+	if live_texture != null:
+		canvas.draw_texture_rect(live_texture, Rect2(feet - LIVE_MODEL.ANCHOR, LIVE_MODEL.DRAW_SIZE), false, tint)
+		return
 	if _combined_atlas != null:
 		_draw_combined(canvas, feet, direction, anim, tint)
 		return
@@ -197,8 +203,6 @@ func _draw_attack(canvas: CanvasItem, feet: Vector2, direction: int, facing: flo
 	var rest := direction_vec.rotated(0.45) * 37.0 + Vector2(0, 16)
 	var extension := smoothstep(0.0, 0.20, swing) * (1.0 - smoothstep(0.80, 1.0, swing))
 	var tip := (grip + rest).lerp(center + Vector2.from_angle(angle) * radius, extension)
-	_draw_trail(canvas, center, radius, start, angle, swing, tint.a)
-
 	var behind := direction == 6
 	if behind:
 		_draw_blade(canvas, grip, tip, tint.a)
@@ -213,11 +217,20 @@ func _draw_trail(canvas: CanvasItem, center: Vector2, radius: float, start: floa
 		return
 	var alpha := sin(swing * PI) * opacity
 	var points := PackedVector2Array()
-	for i in 33:
-		var heading := lerpf(start, angle, float(i) / 32.0)
+	var glow := PackedColorArray()
+	var colors := PackedColorArray()
+	var core := PackedColorArray()
+	for i in 25:
+		var t := float(i) / 24.0
+		var heading := lerpf(start, angle, t)
 		points.append(center + Vector2.from_angle(heading) * radius)
-	canvas.draw_polyline(points, Color(BLADE, alpha * 0.17), 10.0, true)
-	canvas.draw_polyline(points, Color(BLADE, alpha * 0.68), 2.0, true)
+		var color := TIP.lerp(BLADE, t)
+		glow.append(Color(color, alpha * t * 0.26))
+		colors.append(Color(color, alpha * t * 0.84))
+		core.append(Color(CORE, alpha * t * t))
+	canvas.draw_polyline_colors(points, glow, 13.0, true)
+	canvas.draw_polyline_colors(points, colors, 5.0, true)
+	canvas.draw_polyline_colors(points, core, 1.8, true)
 
 
 func _draw_blade(canvas: CanvasItem, grip: Vector2, tip: Vector2, opacity: float) -> void:
@@ -226,9 +239,11 @@ func _draw_blade(canvas: CanvasItem, grip: Vector2, tip: Vector2, opacity: float
 	var base := grip + axis * 8.0
 	canvas.draw_line(grip - axis * 4.0, base, Color(0.10, 0.22, 0.30, opacity), 5.0, true)
 	canvas.draw_line(base - normal * 6.0, base + normal * 6.0, Color(BLADE, opacity * 0.85), 2.5, true)
-	canvas.draw_line(base, tip, Color(BLADE, opacity * 0.18), 10.0, true)
-	canvas.draw_line(base, tip, Color(BLADE, opacity * 0.53), 6.0, true)
-	canvas.draw_line(base, tip, Color(0.85, 0.98, 1.0, opacity), 2.4, true)
+	var points := PackedVector2Array([base, tip])
+	var glow := 0.25 + 0.12 * sin(Time.get_ticks_msec() * 0.004)
+	canvas.draw_polyline_colors(points, PackedColorArray([Color(BLADE, opacity * glow), Color(TIP, opacity * glow)]), 12.0, true)
+	canvas.draw_polyline_colors(points, PackedColorArray([Color(BLADE, opacity), Color(TIP, opacity)]), 6.0, true)
+	canvas.draw_line(base, tip, Color(CORE, opacity), 2.4, true)
 
 
 func _draw_walk(canvas: CanvasItem, feet: Vector2, direction: int, step: float, tint: Color) -> void:
