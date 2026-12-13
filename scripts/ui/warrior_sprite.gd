@@ -5,11 +5,13 @@ extends RefCounted
 
 const IDLE_ATLAS := preload("res://assets/sprites/warrior_idle.png")
 const WALK_ATLAS := preload("res://assets/sprites/warrior_walk.png")
-# Atlas combinado opcional, 16 colunas por 8 linhas: caminhada 0-7 e ataque 8-15.
+# Atlas combinado gerado do modelo 3D (tools/bake_warrior.gd + tools/bake_warrior.py):
+# 16 colunas por 8 linhas de 192 px, corrida 0-7 e ataque 8-15; a coluna 15 também é o repouso.
+# Mesma escala e âncora do modelo 3D ao vivo, então o herói não muda de tamanho entre 2D e 3D.
 const COMBINED_PATH := "res://assets/sprites/warrior_combined.png"
-const COMBINED_CELL := Vector2(160, 160)
-const COMBINED_FEET := Vector2(80, 150)
-const COMBINED_SCALE := 0.88
+const COMBINED_CELL := Vector2(192, 192)
+const COMBINED_FEET := Vector2(96, 151.2)
+const COMBINED_SCALE := 1.0
 const ATTACK_ATLAS := preload("res://assets/sprites/warrior_attack.png")
 const ATTACK_CELL := Vector2(170, 170)
 const ATTACK_SCALE := 0.69
@@ -58,7 +60,7 @@ var _combined_atlas: Texture2D
 func _init() -> void:
 	if ResourceLoader.exists(COMBINED_PATH):
 		var candidate := ResourceLoader.load(COMBINED_PATH) as Texture2D
-		if candidate != null and candidate.get_width() == 2560 and candidate.get_height() == 1280:
+		if candidate != null and candidate.get_width() == 3072 and candidate.get_height() == 1536:
 			_combined_atlas = candidate
 
 
