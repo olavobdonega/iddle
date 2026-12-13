@@ -6,8 +6,8 @@ extends Control
 # Criaturas derrotadas soltam cristais e, às vezes, orbes. Os inimigos cercam o explorador: golpes vindos de trás
 # ou dos lados causam dano, golpes de frente são aparados pela espada.
 
-const WORLD_SIZE := Vector2(2400.0, 2400.0)
-const SPAWN_POINT := Vector2(1200.0, 1200.0)
+const WORLD_SIZE := Vector2(3600.0, 3600.0)
+const SPAWN_POINT := Vector2(1800.0, 1800.0)
 const WARRIOR_SPRITE := preload("res://scripts/ui/warrior_sprite.gd")
 const CRAWLER_SPRITE := preload("res://scripts/ui/crawler_sprite.gd")
 const POWER_SYSTEM := preload("res://scripts/ui/power_system.gd")
@@ -45,11 +45,11 @@ const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, e
 const SPAWN_RING_MIN := 700.0          # inimigos nascem num anel logo fora da tela, ao redor do explorador
 const SPAWN_RING_MAX := 950.0
 const EDGE_MARGIN := 80.0
-const CRYSTAL_BASE_COUNT := 6          # cristais no início do bioma
-const CRYSTAL_CAP := 12               # máximo de cristais espalhados ao mesmo tempo
+const CRYSTAL_BASE_COUNT := 14         # cristais no início do bioma
+const CRYSTAL_CAP := 27               # máximo de cristais espalhados ao mesmo tempo
 const CRYSTAL_INTERVAL := 10.0        # segundos entre cristais novos
-const SAP_BASE_COUNT := 2
-const SAP_CAP := 3
+const SAP_BASE_COUNT := 5
+const SAP_CAP := 7
 const SAP_INTERVAL := 30.0
 const DROP_LIFE := 30.0                # itens soltos por inimigos somem se não forem coletados a tempo
 const ORB_DROP_CHANCE := 0.02          # chance de um inimigo também soltar um orbe
@@ -196,7 +196,7 @@ func _build_floor(index: int) -> void:
 	# Decoração estável por bioma (mesma semente gera o mesmo terreno).
 	_rng.seed = 1000 + index * 7919
 	_decor.clear()
-	for i in 160:
+	for i in 360:
 		_decor.append({
 			"pos": Vector2(_rng.randf_range(0.0, WORLD_SIZE.x), _rng.randf_range(0.0, WORLD_SIZE.y)),
 			"radius": _rng.randf_range(8.0, 56.0),
