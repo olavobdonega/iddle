@@ -50,7 +50,7 @@ var last_summary: Dictionary = {}
 # Run atual (não é salva)
 var run_active := false
 var playtest_run := false
-var wave_reward_claimed := false
+var enemy_tier := 0   # maior nível de inimigo já liberado nesta run
 var paused := false
 var floor_index := 0
 var floors_cleared := 0
@@ -116,7 +116,7 @@ func biome_progress() -> float:
 
 func start_run(playtest := false) -> void:
 	playtest_run = playtest
-	wave_reward_claimed = false
+	enemy_tier = 0
 	run_active = true
 	paused = false
 	floor_index = 0
@@ -413,11 +413,16 @@ func _process(delta: float) -> void:
 			floors_cleared += 1
 			end_run(true, "vitoria")
 			return
-		if not wave_reward_claimed and biome_progress() >= RunData.REINFORCEMENT_PROGRESS:
-			wave_reward_claimed = true
+		var tier := mini(RunData.TIER_COUNT - 1, int(biome_progress() * RunData.TIER_COUNT))
+		if tier > enemy_tier:
+			enemy_tier = tier
+			var news := ""
+			for c in zone()["creatures"]:
+				if int(c.get("tier", 0)) == tier:
+					news = str(c["name"])
 			orbs += RunData.WAVE_REWARD_ORBS
 			run_orbs += RunData.WAVE_REWARD_ORBS
-			message.emit("Primeira onda sobrevivida! +%d orbes. Reforços a caminho." % RunData.WAVE_REWARD_ORBS)
+			message.emit("Novo inimigo: %s! +%d orbes." % [news, RunData.WAVE_REWARD_ORBS])
 			changed.emit()
 		_offer_cooldown -= delta
 		if pending_levels > 0 and _offer_cooldown <= 0.0:

@@ -7,9 +7,9 @@ extends RefCounted
 
 const FLOOR_COUNT := 5          # biomas planejados no total
 const PLAYABLE_BIOMES := 1      # biomas já jogáveis (foco atual: bioma 1)
-const BIOME_TIME := 17.0 * 60.0 # duração de cada bioma em segundos (15 a 20 minutos)
+const BIOME_TIME := 20.0 * 60.0 # duração de cada bioma em segundos
 const PLAYTEST_TIME := 4.0 * 60.0
-const REINFORCEMENT_PROGRESS := 0.2
+const TIER_COUNT := 4          # a cada 1/4 da run (5 min nos 20 min) chega um inimigo novo
 const WAVE_REWARD_ORBS := 40
 
 # Poderes: ataques automáticos. A cada nível da run, o jogador escolhe um poder novo (até MAX_POWERS

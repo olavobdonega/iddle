@@ -11,10 +11,13 @@ const ZONES := [
 		"rate": 1.0,
 		"required_cp": 0,
 		"creatures": [
-			{"name": "Rastejante jovem", "hp": 5, "atk": 3, "def": 0, "sprite": "crawler", "scale": 0.82},
-			{"name": "Rastejante", "hp": 5, "atk": 4, "def": 1, "sprite": "crawler"},
+			# "tier": a cada 5 min (1/4 da run) chega um inimigo novo. Os já liberados continuam nascendo.
+			{"tier": 0, "name": "Rastejante jovem", "hp": 5, "atk": 3, "def": 0, "sprite": "crawler", "scale": 0.82},
+			{"tier": 0, "name": "Rastejante", "hp": 5, "atk": 4, "def": 1, "sprite": "crawler"},
+			{"tier": 1, "name": "Rastejante blindado", "hp": 12, "atk": 6, "def": 2, "sprite": "crawler", "scale": 1.15, "tint": Color(0.8, 0.88, 1.0)},
+			{"tier": 2, "name": "Rastejante veloz", "hp": 8, "atk": 5, "def": 1, "sprite": "crawler", "scale": 0.9, "speed_mul": 1.25, "tint": Color(0.7, 1.3, 0.6)},
+			{"tier": 3, "name": "Rastejante colosso", "hp": 40, "atk": 10, "def": 3, "sprite": "crawler", "scale": 1.5, "speed_mul": 0.85, "tint": Color(1.35, 0.7, 0.65)},
 		],
-		"reinforcement": {"name": "Rastejante blindado", "hp": 12, "atk": 6, "def": 2, "sprite": "crawler", "scale": 1.15},
 	},
 	{
 		"name": "Floresta bioluminescente",

@@ -11,7 +11,6 @@ const SPAWN_POINT := Vector2(1200.0, 1200.0)
 const WARRIOR_SPRITE := preload("res://scripts/ui/warrior_sprite.gd")
 const CRAWLER_SPRITE := preload("res://scripts/ui/crawler_sprite.gd")
 const POWER_SYSTEM := preload("res://scripts/ui/power_system.gd")
-const REINFORCEMENT_CHANCE := 0.25
 const PLAYER_SPEED := 200.0
 const JOY_RADIUS := 90.0
 const STEP_RATE := TAU / 96.0          # um ciclo de caminhada a cada 96 px andados
@@ -77,7 +76,7 @@ var _base_color := Color.BLACK
 var _decor: Array[Dictionary] = []
 var _items: Array[Dictionary] = []      # {kind: "crystal"|"sap"|"orb", pos, life}; life < 0 = permanente
 var _enemies: Array[Dictionary] = []    # {data, pos, hp, max_hp, speed, cd, color, alive, facing, step, swing, kb, flank, flash}
-var _corpses: Array[Dictionary] = []    # rastejantes mortos sumindo: {pos, facing, step, scale, armored, t}
+var _corpses: Array[Dictionary] = []    # rastejantes mortos sumindo: {pos, facing, step, scale, tint, t}
 var _rng := RandomNumberGenerator.new()
 var _spawn_timer := 0.0
 var _next_spawn_angle := 0.0
@@ -87,7 +86,6 @@ var _sword_timer := 0.0
 var _swing_t := -1.0                    # progresso do golpe visual (-1 = sem golpe)
 var _swing_duration := SWORD_SWING_MAX
 var _swing_angle := 0.0
-var _reinforcement_spawned := false
 var _show_attack_debug := false
 var _hit_flash := 0.0
 var _hurt_grace := 0.0
@@ -212,7 +210,6 @@ func _build_floor(index: int) -> void:
 	_facing_dir = Vector2.RIGHT
 	_drag_active = false
 	_swing_t = -1.0
-	_reinforcement_spawned = false
 	_show_attack_debug = false
 	_hit_flash = 0.0
 	_sword_timer = 0.0
@@ -241,13 +238,15 @@ func _build_floor(index: int) -> void:
 
 
 func _spawn_enemy() -> void:
-	var defs: Array = GameState.zone()["creatures"]
-	var data: Dictionary = defs.pick_random()
-	var reinforcement: Dictionary = GameState.zone().get("reinforcement", {})
-	if GameState.wave_reward_claimed and not reinforcement.is_empty():
-		if not _reinforcement_spawned or _rng.randf() < REINFORCEMENT_CHANCE:
-			data = reinforcement
-			_reinforcement_spawned = true
+	# Só nascem os inimigos já liberados; o mais novo conta em dobro para aparecer logo.
+	var pool: Array = []
+	for d in GameState.zone()["creatures"]:
+		var tier := int(d.get("tier", 0))
+		if tier <= GameState.enemy_tier:
+			pool.append(d)
+			if tier == GameState.enemy_tier and tier > 0:
+				pool.append(d)
+	var data: Dictionary = pool.pick_random()
 	var power := lerpf(1.0, ENEMY_POWER_END, GameState.biome_progress())
 	var hp := float(data["hp"]) * power
 	_enemies.append({
@@ -256,9 +255,9 @@ func _spawn_enemy() -> void:
 		"hp": hp,
 		"max_hp": hp,
 		"atk": float(data["atk"]) * lerpf(ENEMY_ATK_START, ENEMY_POWER_END, GameState.biome_progress()),
-		"speed": ENEMY_SPEED,
+		"speed": ENEMY_SPEED * float(data.get("speed_mul", 1.0)),
 		"cd": _rng.randf_range(0.0, ENEMY_ATTACK_COOLDOWN),
-		"armored": data == reinforcement,
+		"tint": data.get("tint", Color.WHITE),
 		"facing": 0.0,
 		"step": _rng.randf() * 100.0,
 		"swing": -1.0,
@@ -269,7 +268,7 @@ func _spawn_enemy() -> void:
 		"freeze": 0.0, "slow": 0.0, "slow_mul": 0.0, "stun": 0.0,
 		"infect": 0.0, "inf_dps": 0.0, "inf_cd": 0.0,
 		"zone_cd": 0.0, "laser_cd": 0.0, "orbit_cd": 0.0, "src": "",
-		"color": Color("#8796ad") if data == reinforcement else Color(Palette.CREATURE_COLORS[GameState.floor_index]),
+		"color": Color(Palette.CREATURE_COLORS[GameState.floor_index]),
 		"alive": true,
 	})
 
@@ -517,7 +516,7 @@ func _kill(e: Dictionary) -> void:
 	e["alive"] = false
 	_powers.on_kill(e)
 	_corpses.append({"pos": e["pos"], "facing": e["facing"], "step": e["step"],
-		"scale": float(e["data"].get("scale", 1.0)), "armored": e["armored"], "t": DEATH_TIME})
+		"scale": float(e["data"].get("scale", 1.0)), "tint": e["tint"], "t": DEATH_TIME})
 	GameState.enemy_killed(e["data"])
 	var pos: Vector2 = e["pos"]
 	_spawn_item("crystal", pos, DROP_LIFE)
@@ -753,7 +752,8 @@ func _draw() -> void:
 		if not visible_circle(c["pos"], 128.0):
 			continue
 		var fade := float(c["t"]) / DEATH_TIME
-		var tint := Color(0.8, 0.88, 1.0, fade) if c["armored"] else Color(1, 1, 1, fade)
+		var tint: Color = c["tint"]
+		tint.a = fade
 		_crawler.draw(self, c["pos"], float(c["facing"]), float(c["step"]), -1.0, tint,
 			float(c["scale"]) * lerpf(0.7, 1.0, fade))
 	_powers.draw_ground(self)
@@ -807,7 +807,7 @@ func _draw_enemy(e: Dictionary) -> void:
 	var cp: Vector2 = e["pos"]
 	if e["data"].get("sprite", "") == "crawler":
 		var scale := float(e["data"].get("scale", 1.0))
-		var tint := Color(0.8, 0.88, 1.0) if e["armored"] else Color.WHITE
+		var tint: Color = e["tint"]
 		if float(e["freeze"]) > 0.0:
 			tint = Color(0.5, 0.85, 1.5)   # congelada
 		elif float(e["infect"]) > 0.0:
