@@ -1,9 +1,14 @@
 extends Node
-## Guerreiro V5: adaptação nativa do modelo procedural Three.js para Godot 4.3.
-## Modelo vivo em um SubViewport transparente; a lógica do jogo permanece 2D.
+## Cavaleiro V8 e guerreiro V5 de reserva em um SubViewport transparente.
 const SIZE := 256
-const DRAW_SIZE := Vector2(144, 144)
-const ANCHOR := Vector2(72, 111.2)
+# Margem para a ponta da espada e o halo. Preserva a escala e a posição dos pés.
+const DRAW_SIZE := Vector2(192, 192)
+const UNITS_PER_PIXEL := 4.6 / 144.0
+const ANCHOR := Vector2(96, 151.2)
+const V8_BASE := 0.40
+const V8_TIP := 2.072
+const TRAIL_START := 0.26
+const TRAIL_END := 0.73
 var viewport: SubViewport
 var root: Node3D
 var body: Node3D
@@ -23,6 +28,8 @@ var cyan: StandardMaterial3D
 var visor: StandardMaterial3D
 var cloth: StandardMaterial3D
 var blade: ShaderMaterial
+var halo: ShaderMaterial
+var trail: MeshInstance3D
 var sphere: SphereMesh
 var clock := 0.0
 var motion := 0.0
@@ -59,10 +66,13 @@ func _ready() -> void:
 	var camera := Camera3D.new()
 	scene.add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 4.6
+	camera.size = DRAW_SIZE.y * UNITS_PER_PIXEL
+	camera.v_offset = 16.0 * UNITS_PER_PIXEL
 	camera.position = Vector3(0, 5.4, 8)
 	camera.look_at(Vector3(0, 1.4, 0))
 	camera.current = true
+	blade = ShaderMaterial.new()
+	blade.shader = preload("res://scripts/shaders/neon_blade.gdshader")
 	if _try_import_v8(scene):
 		animate(0.0, 0.0, false, -1.0)
 		return
@@ -108,7 +118,75 @@ func _try_import_v8(scene: Node3D) -> bool:
 	imported_clips = clips
 	# Controla a pose pela fase do jogo, não pelo relógio independente do GLB.
 	imported_player.speed_scale = 0.0
+	_setup_v8_sword(model)
 	return true
+
+func _setup_v8_sword(model: Node) -> void:
+	var weapon := model.find_child("*Espada*", true, false) as MeshInstance3D
+	if weapon == null or weapon.mesh == null:
+		return
+	var skeleton := weapon.get_parent() as Skeleton3D
+	if skeleton == null:
+		return
+	var bone := skeleton.find_bone("Espada")
+	if bone < 0:
+		return
+	# Somente a lâmina e o fio, sem modificar os materiais compartilhados do GLB.
+	blade.set_shader_parameter("imported_blade", true)
+	for i in weapon.mesh.get_surface_count():
+		var material := weapon.get_active_material(i)
+		if material == null:
+			continue
+		if material.resource_name.contains("Lâmina de plasma"):
+			weapon.set_surface_override_material(i, blade)
+		elif material.resource_name.contains("Aresta cristalina"):
+			var edge := _material(Color("#51dcff"), 0.0, 1.0)
+			edge.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			weapon.set_surface_override_material(i, edge)
+	var mount := BoneAttachment3D.new()
+	skeleton.add_child(mount)
+	mount.bone_idx = bone
+	_add_halo(mount, V8_BASE, V8_TIP)
+	_build_trail(skeleton, bone)
+
+func _add_halo(parent: Node3D, base: float, tip: float) -> void:
+	halo = ShaderMaterial.new()
+	halo.shader = preload("res://scripts/shaders/neon_halo.gdshader")
+	halo.set_shader_parameter("blade_length", tip - base)
+	halo.render_priority = 1
+	var glow := _mesh(parent, QuadMesh.new(), Vector3.UP * (base + tip) * 0.5, halo)
+	glow.extra_cull_margin = tip - base
+
+func _build_trail(skeleton: Skeleton3D, bone: int) -> void:
+	# Amostra uma vez a fase de corte. A faixa acompanha o osso mesmo com poucos
+	# quadros por golpe, sem depender do histórico de posições ou do FPS.
+	var clip: StringName = imported_clips["attack"]
+	var duration := imported_player.get_animation(clip).length
+	imported_player.play(clip)
+	const STEPS := 24
+	var bases := PackedVector3Array()
+	var tips := PackedVector3Array()
+	for i in STEPS + 1:
+		var t := lerpf(TRAIL_START, TRAIL_END, float(i) / STEPS)
+		imported_player.seek(t * duration, true)
+		var pose := skeleton.get_bone_global_pose(bone)
+		bases.append(pose * (Vector3.UP * V8_BASE))
+		tips.append(pose * (Vector3.UP * V8_TIP))
+	# Suaviza as mudanças bruscas de direção e reserva espaço para o brilho.
+	var strip := ImmediateMesh.new()
+	strip.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in range(1, STEPS):
+		var t := lerpf(TRAIL_START, TRAIL_END, float(i) / STEPS)
+		var tip := (tips[i - 1] + tips[i] * 2.0 + tips[i + 1]) * 0.25
+		strip.surface_set_uv(Vector2(t, 0.0))
+		strip.surface_add_vertex(bases[i])
+		strip.surface_set_uv(Vector2(t, 1.2))
+		strip.surface_add_vertex(bases[i].lerp(tip, 1.2))
+	strip.surface_end()
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://scripts/shaders/neon_trail.gdshader")
+	trail = _mesh(skeleton, strip, Vector3.ZERO, mat)
+	trail.visible = false
 
 func _find_animation_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
@@ -242,20 +320,6 @@ func _make_materials() -> void:
 	visor.emission_enabled = true
 	visor.emission = Color("#10313b")
 	visor.emission_energy_multiplier = 0.35
-	blade = ShaderMaterial.new()
-	var shader := Shader.new()
-	shader.code = """
-shader_type spatial;
-render_mode unshaded, cull_disabled;
-void fragment() {
-	float p = clamp(UV.y, 0.0, 1.0);
-	vec3 c = mix(vec3(0.10,0.85,1.0),vec3(0.74,0.23,1.0),smoothstep(0.18,0.92,p));
-	float pulse = 0.86 + 0.14*sin(p*31.0-TIME*11.0);
-	float core = 1.0-smoothstep(0.0,0.42,abs(UV.x-0.5));
-	ALBEDO = mix(c,vec3(0.92,0.99,1.0),core*0.8)*pulse;
-}
-"""
-	blade.shader = shader
 
 func _group(parent: Node3D, at: Vector3 = Vector3.ZERO) -> Node3D:
 	var node := Node3D.new()
@@ -556,11 +620,7 @@ func _build_sword() -> void:
 				var next := i*4+(j+1)%4
 				ix.append_array(PackedInt32Array([k,next,k+4,next,next+4,k+4]))
 	_mesh(sword,_array_mesh(v,n,uv,ix),Vector3.ZERO,blade)
-	var aura := _material(Color(0.25,0.72,1.0,0.14),0,0.6)
-	aura.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	aura.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var halo := _mesh(sword,_array_mesh(v,n,uv,ix),Vector3.ZERO,aura)
-	halo.scale = Vector3(1.62,1.0,1.7)
+	_add_halo(sword, heights.front(), heights.back())
 
 func _joint(a: Vector3,b: Vector3,l1: float,l2: float,pole: Vector3) -> Vector3:
 	var d := (b-a).normalized()
@@ -579,10 +639,20 @@ func _orient(node: Node3D,a: Vector3,b: Vector3) -> void:
 func animate(delta: float, facing: float, moving: bool, swing: float, step: float = 0.0) -> void:
 	if not is_instance_valid(root):
 		return
+	clock += delta
+	var pulse := 0.5 + 0.5 * sin(clock * 4.0)
+	if swing >= 0.0:
+		pulse = lerpf(pulse, 1.35, sin(PI * swing))
+	blade.set_shader_parameter("pulse", pulse)
+	if halo:
+		halo.set_shader_parameter("pulse", pulse)
+	if trail:
+		trail.visible = swing > TRAIL_START and swing < 0.9
+		if trail.visible:
+			(trail.material_override as ShaderMaterial).set_shader_parameter("swing", swing)
 	if is_instance_valid(imported_player):
 		_animate_v8(delta, facing, moving, swing, step)
 		return
-	clock += minf(delta,0.05)
 	motion = lerpf(motion,1.0 if moving else 0.0,1.0-exp(-delta*14.0))
 	if moving:
 		phase = step
