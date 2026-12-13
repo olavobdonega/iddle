@@ -78,8 +78,8 @@ func _ready() -> void:
 	actions.add_theme_constant_override("separation", 19)
 	buttons.add_child(actions)
 	_action(actions, "JOGAR", "INICIAR SESSÃO", play_requested.emit, true)
-	_action(actions, "CONTINUAR", "PROGRESSO SALVO", continue_requested.emit)
-	_action(actions, "UPGRADES", "MELHORIAS PERMANENTES", upgrades_requested.emit)
+	_action(actions, "PROGRESSO", "SESSÃO ATUAL", continue_requested.emit)
+	_action(actions, "UPGRADES", "MELHORIAS DA SESSÃO", upgrades_requested.emit)
 	_action(actions, "CONFIGURAÇÕES", "AJUSTES DE SISTEMA", settings_requested.emit)
 
 	_space(stack, 34)
