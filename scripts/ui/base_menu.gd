@@ -1,5 +1,9 @@
 extends Control
 
+signal tests_requested
+var _taps := 0
+var _last_tap := 0
+
 signal play_requested
 signal continue_requested
 signal upgrades_requested
@@ -51,6 +55,14 @@ func _ready() -> void:
 	_space(stack, 10)
 
 	var title := _label(stack, "ORIN KAPPA", 65, CYAN, true, HORIZONTAL_ALIGNMENT_CENTER)
+	var trigger := Button.new()
+	trigger.flat = true
+	trigger.focus_mode = Control.FOCUS_NONE
+	for style in ["normal", "hover", "pressed"]:
+		trigger.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+	title.add_child(trigger)
+	trigger.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	trigger.pressed.connect(_title_tapped)
 	title.add_theme_color_override("font_shadow_color", Color(0.17, 0.84, 1.0, 0.52))
 	title.add_theme_constant_override("shadow_outline_size", 9)
 	var fit_title := func() -> void:
@@ -86,8 +98,20 @@ func _ready() -> void:
 	_space(stack, 8)
 
 
-func set_telemetry(orbs: int, best_biome: int, runs: int, last_level: int) -> void:
-	_telemetry[0].text = str(orbs)
+func _title_tapped() -> void:
+	var now := Time.get_ticks_msec()
+	_taps = _taps + 1 if now - _last_tap < 1500 else 1
+	_last_tap = now
+	if _taps == 7:
+		_taps = 0
+		tests_requested.emit()
+
+
+func set_telemetry(orbs: String, best_biome: int, runs: int, last_level: int) -> void:
+	if _telemetry[0].text != orbs:
+		# Orbitron não tem o símbolo de infinito.
+		_telemetry[0].add_theme_font_override("font", ThemeDB.fallback_font if orbs == "∞" else _display)
+		_telemetry[0].text = orbs
 	_telemetry[1].text = str(best_biome) if best_biome > 0 else "—"
 	_telemetry[2].text = str(runs)
 	_telemetry[3].text = str(last_level) if last_level > 0 else "—"

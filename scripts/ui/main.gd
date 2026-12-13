@@ -124,6 +124,7 @@ func _panel_style() -> StyleBoxFlat:
 func _build_base() -> void:
 	add_child(_base)
 	_base.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_base.tests_requested.connect(_show_tests)
 	_base.play_requested.connect(GameState.start_run)
 	_base.continue_requested.connect(_show_session_progress)
 	_base.upgrades_requested.connect(_show_session_upgrades)
@@ -144,7 +145,7 @@ func _base_dialog_content(title: String) -> VBoxContainer:
 	_clear(col)
 	_base_dialog["scroll"].scroll_vertical = 0
 	_add_label(col, title, 36, Color("#69e8ff"), HORIZONTAL_ALIGNMENT_LEFT)
-	var back := _add_button(col, "Voltar ao menu")
+	var back := _add_button(col, "Voltar à loja" if GameState.run_active else "Voltar ao menu")
 	var previous_focus := get_viewport().gui_get_focus_owner()
 	back.pressed.connect(func() -> void:
 		_base_dialog["overlay"].hide()
@@ -160,10 +161,91 @@ func _open_base_dialog() -> void:
 	back.grab_focus()
 
 
+func _show_tests() -> void:
+	var col := _base_dialog_content("Painel de testes" if GameState.dev_enabled else "Acesso de desenvolvedor")
+	if not GameState.dev_enabled:
+		var pin := LineEdit.new()
+		pin.placeholder_text = "PIN de 4 dígitos"
+		pin.secret = true
+		pin.max_length = 4
+		pin.virtual_keyboard_enabled = false
+		pin.custom_minimum_size.y = 80
+		pin.add_theme_font_size_override("font_size", 32)
+		col.add_child(pin)
+		var pad := GridContainer.new()
+		pad.columns = 3
+		col.add_child(pad)
+		for digit in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Limpar", "0"]:
+			var key := Button.new()
+			key.text = digit
+			key.custom_minimum_size.y = 84
+			key.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			key.add_theme_font_size_override("font_size", 28)
+			pad.add_child(key)
+			key.pressed.connect(func() -> void:
+				if digit == "Limpar":
+					pin.clear()
+				elif pin.text.length() < 4:
+					pin.text += digit
+				pin.grab_focus()
+				pin.caret_column = pin.text.length())
+		var enter := _add_button(pad, "Entrar")
+		var error := _add_label(col, "", 24, Color("#ff9988"), HORIZONTAL_ALIGNMENT_CENTER)
+		var submit := func() -> void:
+			if GameState.unlock_tests(pin.text):
+				_show_tests.call_deferred()
+			else:
+				pin.clear()
+				error.text = "PIN incorreto"
+				pin.grab_focus()
+		enter.pressed.connect(submit)
+		pin.text_submitted.connect(func(_value: String) -> void: submit.call())
+		_open_base_dialog()
+		pin.grab_focus()
+		return
+
+	_add_label(col, "As compras e o saldo anteriores voltam ao sair do modo de testes pelo menu.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	for entry in [["Orbes infinitos", "free_shop"], ["Invencibilidade", "invincible"], ["XP ×10", "fast_xp"]]:
+		var toggle := CheckButton.new()
+		toggle.text = entry[0]
+		toggle.custom_minimum_size.y = 74
+		toggle.add_theme_font_size_override("font_size", 28)
+		var key: String = entry[1]
+		toggle.button_pressed = GameState.get(key)
+		toggle.toggled.connect(func(on: bool) -> void:
+			GameState.set(key, on)
+			_update_tests())
+		col.add_child(toggle)
+	var status := _add_label(col, "", 22, Color("#69e8ff"), HORIZONTAL_ALIGNMENT_LEFT)
+	for maximize in [true, false]:
+		var action := _add_button(col, "Maximizar melhorias" if maximize else "Zerar melhorias")
+		action.pressed.connect(func() -> void:
+			GameState.test_upgrades(maximize)
+			status.text = "Melhorias no máximo" if maximize else "Melhorias zeradas"
+			_update_tests())
+	if GameState.run_active:
+		var level := _add_button(col, "Subir um nível")
+		level.pressed.connect(func() -> void:
+			GameState.test_level()
+			status.text = "Nível %d · Volte à partida para escolher poderes." % GameState.level)
+	else:
+		_add_label(col, "Para subir de nível, abra o painel de testes na loja durante a partida.", 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+		_add_button(col, "Sair do modo de testes").pressed.connect(func() -> void:
+			GameState.exit_tests()
+			_base_dialog["overlay"].hide())
+	_open_base_dialog()
+
+
+func _update_tests() -> void:
+	_refresh()
+	if GameState.run_active:
+		_refresh_shop()
+
+
 func _show_session_progress() -> void:
 	var col := _base_dialog_content("Progresso da sessão")
-	_add_label(col, "Orbes guardados: %d\nExpedições iniciadas: %d\nMelhor bioma: %d" % [
-		GameState.orbs, GameState.runs_played, GameState.best_floor
+	_add_label(col, "Orbes guardados: %s\nExpedições iniciadas: %d\nMelhor bioma: %d" % [
+		GameState.orb_balance(), GameState.runs_played, GameState.best_floor
 	], 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	var saved := GameState.last_summary
 	var history := "Nenhuma expedição concluída."
@@ -190,7 +272,7 @@ func _show_session_upgrades() -> void:
 
 
 func _refresh_base_upgrades() -> void:
-	_base_balance.text = "Orbes disponíveis: %d" % GameState.orbs
+	_base_balance.text = "Orbes disponíveis: %s" % GameState.orb_balance()
 	_fill_upgrades(_base_meta, _refresh_base_upgrades)
 
 
@@ -293,8 +375,10 @@ func _fill_upgrades(parent: Control, after_buy: Callable) -> void:
 		var lvl := GameState.upgrade_level(id)
 		var maxed := GameState.upgrade_maxed(id)
 		var price := "nível máximo" if maxed else "%d orbes" % GameState.upgrade_cost(id)
+		if GameState.free_shop and not maxed:
+			price = "Teste grátis"
 		var b := _add_button(parent, "%s (%d/%d): %s\n%s" % [upgrade["name"], lvl, int(upgrade["max"]), upgrade["desc"], price])
-		b.disabled = maxed or GameState.orbs < GameState.upgrade_cost(id)
+		b.disabled = maxed or (not GameState.free_shop and GameState.orbs < GameState.upgrade_cost(id))
 		b.pressed.connect(func() -> void:
 			GameState.buy_upgrade(id)
 			after_buy.call())
@@ -480,6 +564,8 @@ func _show_workshop() -> void:
 
 	var back_to_run := _add_button(col, "Voltar à batalha")
 	back_to_run.pressed.connect(GameState.close_workshop)
+	if GameState.dev_enabled:
+		_add_button(col, "Painel de testes").pressed.connect(_show_tests)
 
 	_add_label(col, "Melhorias da sessão", 30, GOLD, HORIZONTAL_ALIGNMENT_LEFT)
 	_shop_list = VBoxContainer.new()
@@ -492,7 +578,7 @@ func _show_workshop() -> void:
 
 # Comprar atualiza só a lista e o saldo, sem fechar a janela nem voltar a rolagem ao topo.
 func _refresh_shop() -> void:
-	_shop_status.text = "Orbes: %d    Vida: %d/%d" % [GameState.orbs, int(GameState.hp), int(GameState.max_hp())]
+	_shop_status.text = "Orbes: %s    Vida: %d/%d" % [GameState.orb_balance(), int(GameState.hp), int(GameState.max_hp())]
 	_fill_upgrades(_shop_list, _refresh_shop)
 
 
@@ -519,14 +605,14 @@ func _on_run_ended(summary: Dictionary) -> void:
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %d\nVida %d/%d   Força %d   Agilidade %d   Espada %d" % [
+	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %s\nVida %d/%d   Força %d   Agilidade %d   Espada %d" % [
 		GameState.floor_index + 1,
 		GameState.zone()["name"],
 		GameState.time_text(),
 		GameState.level,
 		GameState.xp,
 		GameState.xp_need,
-		GameState.orbs,
+		GameState.orb_balance(),
 		int(GameState.hp),
 		int(GameState.max_hp()),
 		GameState.run_force,
@@ -537,7 +623,7 @@ func _refresh() -> void:
 		_hud.text += "\n" + _powers_text(false)
 
 	if _base.visible:
-		_base.set_telemetry(GameState.orbs, GameState.best_floor, GameState.runs_played, int(GameState.last_summary.get("level", 0)))
+		_base.set_telemetry(GameState.orb_balance(), GameState.best_floor, GameState.runs_played, int(GameState.last_summary.get("level", 0)))
 
 
 func _on_message(text: String) -> void:

@@ -35,6 +35,12 @@ const SWORD_BASE_COOLDOWN := 0.9      # segundos entre golpes da espada, sem mel
 const SWORD_SPEED_STEP := 0.25        # cada melhoria de espada aumenta a velocidade em 25%
 
 # Progresso da sessão
+var dev_enabled := false
+var free_shop := false
+var invincible := false
+var fast_xp := false
+var _before_tests: Dictionary = {}
+
 var orbs := 0                       # moeda guardada entre as runs
 var best_floor := 0
 var runs_played := 0
@@ -180,7 +186,7 @@ func close_workshop() -> void:
 # ---------- Coleta no mapa ----------
 
 func collect_crystal(value: int = 1) -> void:
-	_add_xp(xp_per_crystal + maxi(1, value) - 1)
+	_add_xp((xp_per_crystal + maxi(1, value) - 1) * (10 if fast_xp else 1))
 	_dirty = true
 
 
@@ -216,7 +222,7 @@ func enemy_killed(enemy: Dictionary) -> void:
 
 # Chamado pelo mundo quando um inimigo acerta o explorador por trás ou pelos lados.
 func damage_player(amount: float) -> void:
-	if not run_active or paused:
+	if invincible or not run_active or paused:
 		return
 	hp = maxf(0.0, hp - amount)
 	if hp <= 0.0:
@@ -289,6 +295,55 @@ func _power_options() -> Array:
 
 # ---------- Melhorias da sessão ----------
 
+func orb_balance() -> String:
+	return "∞" if free_shop else str(orbs)
+
+
+# O PIN oculta o painel de testes local. Não há autenticação de servidor.
+func unlock_tests(pin: String) -> bool:
+	if pin != "7391" or run_active or dev_enabled:
+		return false
+	_before_tests = {"orbs": orbs, "upgrades": upgrades.duplicate()}
+	dev_enabled = true
+	free_shop = true
+	changed.emit()
+	return true
+
+
+func exit_tests() -> void:
+	if not dev_enabled or run_active:
+		return
+	dev_enabled = false
+	free_shop = false
+	invincible = false
+	fast_xp = false
+	orbs = _before_tests["orbs"]
+	upgrades = _before_tests["upgrades"]
+	_before_tests.clear()
+	_apply_upgrades()
+	hp = max_hp()
+	changed.emit()
+
+
+func test_upgrades(maximize: bool) -> void:
+	if not dev_enabled:
+		return
+	var previous_max := max_hp()
+	upgrades.clear()
+	if maximize:
+		for item in RunData.UPGRADES:
+			upgrades[item["id"]] = item["max"]
+	_apply_upgrades()
+	hp = minf(max_hp(), hp + maxf(0.0, max_hp() - previous_max))
+	changed.emit()
+
+
+func test_level() -> void:
+	if dev_enabled and run_active:
+		_add_xp(xp_need - xp)
+		changed.emit()
+
+
 func upgrade_level(id: String) -> int:
 	return int(upgrades.get(id, 0))
 
@@ -308,10 +363,11 @@ func buy_upgrade(id: String) -> bool:
 	if data.is_empty() or upgrade_maxed(id):
 		return false
 	var cost := upgrade_cost(id)
-	if orbs < cost:
+	if not free_shop and orbs < cost:
 		message.emit("Orbes insuficientes para %s." % data["name"])
 		return false
-	orbs -= cost
+	if not free_shop:
+		orbs -= cost
 	upgrades[id] = upgrade_level(id) + 1
 	var old_max := max_hp()
 	_apply_upgrades()
