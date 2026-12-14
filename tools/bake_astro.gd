@@ -359,7 +359,7 @@ func _attack_key(s: float) -> Array:
 # Giro só com os braços: o corpo fica parado olhando para a frente e a espada varre um círculo
 # na horizontal. c = 100 + k, com k de 0 a 15 passos de 22,5° (0 = lâmina para a frente do herói).
 const SPIN_STEPS := 16
-const SPIN_LEAN := 0.15
+const SPIN_LEAN := 0.20                 # igual à corrida, para o tronco casar com as pernas da corrida
 const SPIN_ARM := -0.2
 const SPIN_WRIST := 1.7
 const SPIN_TWIST_SHARE := 0.25          # parte do giro que o tronco acompanha
@@ -382,6 +382,9 @@ func _pose_spin(yaw: float) -> void:
 	var twist := clampf(yaw * SPIN_TWIST_SHARE, -SPIN_TWIST_MAX, SPIN_TWIST_MAX)
 	skel.set_bone_pose_position(idx["Hips"], hips_rest)
 	_w("Hips", _rx(SPIN_LEAN * 0.3))
+	# Sem pernas: no jogo elas vêm do quadro de corrida ou de repouso, cortadas na cintura.
+	for leg in ["LeftUpLeg", "RightUpLeg"]:
+		skel.set_bone_pose_scale(idx[leg], Vector3.ZERO)
 	_w("Spine", _ry(twist * 0.25) * _rx(SPIN_LEAN * 0.35))
 	_w("Spine1", _ry(twist * 0.6) * _rx(SPIN_LEAN * 0.7))
 	var chest := _ry(twist) * _rx(SPIN_LEAN)

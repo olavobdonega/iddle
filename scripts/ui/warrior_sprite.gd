@@ -27,6 +27,7 @@ const SPIN_CELL := Vector2(192, 192)
 const SPIN_FEET := Vector2(96, 160.1)
 const SPIN_SCALE := 170.0 / 192.0
 const SPIN_STEPS := 16
+const SPIN_WAIST_TEXEL := 150.5       # linha (no atlas combinado) onde as pernas começam; acima dela vale o tronco do giro
 const SPIN_TRAIL_ARC := deg_to_rad(150.0)
 const SPIN_TRAIL_POINTS := 20
 const TIP_GLOW_RADIUS := 15.0
@@ -197,6 +198,13 @@ func _draw_combined(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dic
 	var swing := float(anim["swing"])
 	var spin: Dictionary = anim.get("spin", {})
 	if swing >= 0.0 and not spin.is_empty():
+		# Pernas: corrida (se andando) ou repouso, cortadas na cintura; o tronco vem da folha do giro.
+		var leg_frame := 15
+		if anim["moving"]:
+			leg_frame = floori(fposmod(float(anim["step"]), TAU) / TAU * 8.0) % 8
+		var leg_source := Rect2(leg_frame * COMBINED_CELL.x, direction * COMBINED_CELL.y + SPIN_WAIST_TEXEL, COMBINED_CELL.x, COMBINED_CELL.y - SPIN_WAIST_TEXEL)
+		var leg_destination := Rect2(feet - COMBINED_FEET * COMBINED_SCALE + Vector2(0, SPIN_WAIST_TEXEL * COMBINED_SCALE), leg_source.size * COMBINED_SCALE)
+		canvas.draw_texture_rect_region(_combined_atlas, leg_destination, leg_source, tint)
 		var key := _spin_column(facing, float(spin["angle"]))
 		var spin_source := Rect2(Vector2(key, direction) * SPIN_CELL, SPIN_CELL)
 		var spin_destination := Rect2(feet - SPIN_FEET * SPIN_SCALE, SPIN_CELL * SPIN_SCALE)
