@@ -12,12 +12,29 @@ const MODEL_HEAD_TOP := 0.96                  # altura do capacete no modelo
 const GATHER_THIGH := 0.66
 const GATHER_SHIN_L := 0.13
 const GATHER_SHIN_R := 0.28
+# Espada do modelo (medida na pose de repouso): eixo da lâmina e faixas ao longo dele.
+const SWORD_C := Vector3(0.18285, 0.81997, 0.27008)
+const SWORD_AX := Vector3(0.47103, 0.85462, 0.21853)
+const BASE_T0 := -0.09                        # vértices da guarda/base da lâmina: t entre -0,09 e -0,05
+const BASE_T1 := -0.05
+const TIP_MIN_T := 0.14
+const BLADE_HALF_WIDTH := 0.03                # meia largura da lâmina de plasma (unidades do modelo)
+const BLADE_EXTRA := 0.012                    # a lâmina de plasma passa um pouco da ponta/base originais
 const S := HERO_PX * UNITS_PER_PIXEL / MODEL_HEAD_TOP
 var skel: Skeleton3D
 var vp: SubViewport
 var rig_root: Node3D
 var idx := {}
 var hips_rest := Vector3.ZERO
+var cam: Camera3D
+var model: Node3D
+var body_mesh: MeshInstance3D
+var sword_base_v: Array = []   # [vértice, ossos(4), pesos(4)] do grupo da base
+var sword_tip_v: Array = []
+var blade_node: MeshInstance3D
+var blade_mat: ShaderMaterial
+var halo_mat: ShaderMaterial
+var sword_data := {}
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -32,9 +49,18 @@ func _initialize() -> void:
 		for c in 16:
 			_pose(c)
 			rig_root.rotation.y = PI / 2.0 - facing
+			var line := _blade_line()
+			_place_blade(line[0], line[1], c)
 			await process_frame
 			await process_frame
 			vp.get_texture().get_image().save_png("%s/%d_%02d.png" % [out, d, c])
+			# Pontos da lâmina em px de mundo relativos aos pés (render de 768 px = 192 px de mundo).
+			var b2: Vector2 = cam.unproject_position(line[0]) / 4.0 - Vector2(96, 151.2)
+			var t2: Vector2 = cam.unproject_position(line[1]) / 4.0 - Vector2(96, 151.2)
+			sword_data["%d_%d" % [d, c]] = [snappedf(b2.x, 0.01), snappedf(b2.y, 0.01), snappedf(t2.x, 0.01), snappedf(t2.y, 0.01)]
+	var f := FileAccess.open("%s/sword.json" % out, FileAccess.WRITE)
+	f.store_string(JSON.stringify(sword_data))
+	f.close()
 	print("BAKE OK")
 	quit()
 
@@ -57,7 +83,7 @@ func _scene() -> void:
 	_light(Vector3(3, 5, 5), Color("#fff0dd"), 1.9)
 	_light(Vector3(-4, 2, 2), Color("#8fc8ff"), 0.8)
 	_light(Vector3(1, 3, -4), Color("#b4a3ff"), 1.3)
-	var cam := Camera3D.new()
+	cam = Camera3D.new()
 	vp.add_child(cam)
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = DRAW_SIZE.y * UNITS_PER_PIXEL
@@ -79,12 +105,14 @@ func _load_model(path: String) -> void:
 	var doc := GLTFDocument.new()
 	var st := GLTFState.new()
 	assert(doc.append_from_file(path, st) == OK)
-	var model: Node3D = doc.generate_scene(st)
+	model = doc.generate_scene(st)
 	var stack: Array = [model]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is Skeleton3D:
 			skel = n
+		if n is MeshInstance3D and (n as MeshInstance3D).skin != null:
+			body_mesh = n
 		stack.append_array(n.get_children())
 	rig_root.add_child(model)
 	for i in skel.get_bone_count():
@@ -94,6 +122,122 @@ func _load_model(path: String) -> void:
 	model.scale = Vector3.ONE * S
 	var hip: Vector3 = skel.get_bone_global_rest(idx["Hips"]).origin
 	model.position = Vector3(-hip.x * S, 0.0, -hip.z * S)
+	_find_sword_vertices()
+	_make_blade_materials()
+
+# Acha, na malha em repouso, os vértices da base e da ponta da lâmina (dominados pelos ossos das mãos).
+func _find_sword_vertices() -> void:
+	var arrays := body_mesh.mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var per := bones.size() / verts.size()
+	var skin := body_mesh.skin
+	var best_t := -1e9
+	for i in verts.size():
+		var top := 0
+		for k in per:
+			if weights[i * per + k] > weights[i * per + top]:
+				top = k
+		var bone_name := skel.get_bone_name(skin.get_bind_bone(bones[i * per + top]))
+		if not bone_name.contains("Hand"):
+			continue
+		var t := (verts[i] - SWORD_C).dot(SWORD_AX)
+		var rec := [verts[i], bones.slice(i * per, i * per + per), weights.slice(i * per, i * per + per)]
+		if t >= BASE_T0 and t <= BASE_T1:
+			sword_base_v.append(rec)
+		if t > TIP_MIN_T and t > best_t:
+			best_t = t
+			sword_tip_v = rec
+	print("SWORD base verts=", sword_base_v.size(), " tip=", sword_tip_v[0])
+
+func _skinned(rec: Array) -> Vector3:
+	var v: Vector3 = rec[0]
+	var bones: PackedInt32Array = rec[1]
+	var weights: PackedFloat32Array = rec[2]
+	var out := Vector3.ZERO
+	var skin := body_mesh.skin
+	for k in bones.size():
+		if weights[k] <= 0.0:
+			continue
+		var bone := skin.get_bind_bone(bones[k])
+		out += weights[k] * ((skel.get_bone_global_pose(bone) * skin.get_bind_pose(bones[k])) * v)
+	return out
+
+# Base e ponta da lâmina neste quadro, em coordenadas de mundo.
+func _blade_line() -> Array:
+	var base := Vector3.ZERO
+	for rec in sword_base_v:
+		base += _skinned(rec)
+	base /= float(sword_base_v.size())
+	var tip := _skinned(sword_tip_v)
+	return [model.global_transform * base, model.global_transform * tip]
+
+func _make_blade_materials() -> void:
+	blade_mat = ShaderMaterial.new()
+	blade_mat.shader = preload("res://scripts/shaders/neon_blade.gdshader")
+	blade_mat.set_shader_parameter("pulse", 0.8)
+	halo_mat = ShaderMaterial.new()
+	halo_mat.shader = preload("res://scripts/shaders/neon_halo.gdshader")
+	halo_mat.set_shader_parameter("pulse", 0.8)
+	halo_mat.render_priority = 1
+	blade_node = MeshInstance3D.new()
+	blade_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	blade_node.material_override = blade_mat
+	vp.add_child(blade_node)
+	var glow := MeshInstance3D.new()
+	glow.mesh = QuadMesh.new()
+	glow.material_override = halo_mat
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glow.name = "Halo"
+	blade_node.add_child(glow)
+
+# Lâmina de plasma em losango (mesma forma do herói do jogo), com a origem na base e o eixo em +Y.
+func _blade_mesh(length: float) -> ArrayMesh:
+	var half := BLADE_HALF_WIDTH * S
+	var heights := [0.0, 0.095, 0.555, 0.824, 1.0]
+	var widths := [0.045, 0.115, 0.10, 0.062, 0.001]
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var ix := PackedInt32Array()
+	for i in heights.size():
+		for j in 4:
+			var ang := j * PI / 2.0
+			var w: float = float(widths[i]) / 0.115 * half
+			v.append(Vector3(cos(ang) * w, float(heights[i]) * length, sin(ang) * w * 0.48))
+			n.append(Vector3(cos(ang), 0, sin(ang)))
+			uv.append(Vector2(0.5 if j % 2 == 1 else (0.0 if j == 0 else 1.0), float(i) / 4.0))
+			if i < heights.size() - 1:
+				var k := i * 4 + j
+				var nx := i * 4 + (j + 1) % 4
+				ix.append_array(PackedInt32Array([k, nx, k + 4, nx, nx + 4, k + 4]))
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = n
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_INDEX] = ix
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+func _place_blade(base: Vector3, tip: Vector3, c: int) -> void:
+	var dir := (tip - base)
+	var extra := BLADE_EXTRA * S
+	var length := dir.length() + 2.0 * extra
+	var y := dir.normalized()
+	var start := base - y * extra
+	var view := (Vector3(0, 1.4, 0) - Vector3(0, 5.4, 8)).normalized()
+	var x := y.cross(view).normalized()
+	var z := x.cross(y).normalized()
+	blade_node.mesh = _blade_mesh(length)
+	blade_node.global_transform = Transform3D(Basis(x, y, z), start)
+	blade_mat.set_shader_parameter("pulse", 0.65 + 0.3 * sin(float(c) * 1.3))
+	halo_mat.set_shader_parameter("blade_length", length)
+	var glow: MeshInstance3D = blade_node.get_node("Halo")
+	glow.position = Vector3(0, length * 0.5, 0)
+	glow.extra_cull_margin = length
 
 func _smooth(a: float, b: float, x: float) -> float:
 	var t := clampf((x - a) / (b - a), 0.0, 1.0)
