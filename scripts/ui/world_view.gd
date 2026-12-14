@@ -106,16 +106,13 @@ var _visible_items := 0
 const ITEM_ATLAS := preload("res://assets/sprites/pickups_atlas.svg")
 const ITEM_CELL := Vector2(64.0, 64.0)
 var _item_clock := 0.0
-# 0: adaptativo, 1: manter o 3D, 2: sprite 2D para diagnóstico.
-var character_mode := 0
-var _sprite_fallback := false
-var _critical_windows := 0
+# O herói é sempre o sprite 2D (atlas do astronauta); o modelo 3D ao vivo não é mais usado.
+var character_mode := 2
+var _sprite_fallback := true
 
-func configure_character(mode: int) -> void:
-	character_mode = clampi(mode, 0, 2)
-	_critical_windows = 0
-	_sprite_fallback = character_mode == 2
-	_warrior.set_live_enabled(not _sprite_fallback)
+func configure_character(_mode: int = 2) -> void:
+	_sprite_fallback = true
+	_warrior.set_live_enabled(false)
 	_warrior.set_quality(quality_level)
 
 func configure_graphics(mode: int) -> void:
@@ -140,14 +137,6 @@ func _update_performance(delta: float) -> void:
 	measured_fps = roundi(float(_perf_frames) / maxf(_perf_time, 0.001))
 	_perf_time = 0.0
 	_perf_frames = 0
-	# Evita insistir no GLB pesado em aparelhos que continuam abaixo de 22 FPS.
-	if character_mode == 0 and not _sprite_fallback and quality_level == 0 and measured_fps < 22:
-		_critical_windows += 1
-		if _critical_windows >= 2:
-			_sprite_fallback = true
-			_warrior.set_live_enabled(false)
-	else:
-		_critical_windows = 0
 	# Não volta ao 3D no meio da partida: evita alternância e travadas de carregamento.
 	if graphics_mode != 0:
 		return
