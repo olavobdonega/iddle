@@ -35,6 +35,11 @@ var blade_node: MeshInstance3D
 var blade_mat: ShaderMaterial
 var halo_mat: ShaderMaterial
 var sword_data := {}
+var cape_vi := PackedInt32Array()      # vértices da capa
+var cape_h := PackedFloat32Array()     # quanto cada um solta (0 preso no ombro, 1 solto na ponta)
+var rest_arrays: Array = []
+var body_mat: Material
+var cape_state := {"mode": 0, "ph": 0.0, "s": 1.0, "twist": 0.0, "twist_lag": 0.0, "lean": 0.0}
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -150,6 +155,46 @@ func _find_sword_vertices() -> void:
 			best_t = t
 			sword_tip_v = rec
 	print("SWORD base verts=", sword_base_v.size(), " tip=", sword_tip_v[0])
+	# Capa: vértices atrás do corpo presos só ao osso da base da coluna, mais soltos quanto mais abaixo.
+	rest_arrays = arrays
+	body_mat = body_mesh.mesh.surface_get_material(0)
+	for i in verts.size():
+		var top := 0
+		for k in per:
+			if weights[i * per + k] > weights[i * per + top]:
+				top = k
+		var nm := skel.get_bone_name(skin.get_bind_bone(bones[i * per + top])).replace("mixamorig:", "").replace("mixamorig_", "")
+		if nm == "Spine" and verts[i].z < -0.03 and verts[i].y < 0.64:
+			cape_vi.append(i)
+			cape_h.append(_smooth(0.60, 0.28, verts[i].y))
+	print("CAPE verts=", cape_vi.size())
+
+# Capa: solta para trás ao correr, atrasa em relação ao giro do tronco no golpe e balança no repouso.
+func _apply_cape() -> void:
+	var verts: PackedVector3Array = (rest_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+	var st := cape_state
+	for n in cape_vi.size():
+		var i := cape_vi[n]
+		var h := cape_h[n]
+		var v := verts[i]
+		var d := Vector3.ZERO
+		if int(st["mode"]) == 0:
+			var ph: float = st["ph"]
+			var wave := sin(ph * 2.0 - v.y * 14.0 + v.x * 18.0)
+			d = Vector3(0.022 * wave, 0.014, -(0.050 + 0.020 * sin(ph * 2.0 + 1.0))) * h
+		else:
+			var s: float = st["s"]
+			var lag: float = float(st["twist_lag"]) - float(st["twist"])
+			d = Vector3(lag * 0.20 + 0.012 * sin(s * 18.0 - v.y * 14.0), 0.0, -(0.015 + 0.07 * maxf(0.0, float(st["lean"])))) * h
+		if int(st["mode"]) == 2:
+			d = Vector3(0.007 * sin(v.y * 12.0 + v.x * 10.0), 0.0, -0.006) * h
+		verts[i] = v + d
+	var arrays := rest_arrays.duplicate()
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, body_mat)
+	body_mesh.mesh = mesh
 
 func _skinned(rec: Array) -> Vector3:
 	var v: Vector3 = rec[0]
@@ -260,6 +305,31 @@ func _rx(a: float) -> Basis:
 func _ry(a: float) -> Basis:
 	return Basis(Vector3.UP, a)
 
+const ATTACK_KEYS := [
+	# t,    lean,  twist, arm,  wrist, th_l, th_r
+	[0.00, 0.00, 0.00, 0.00, 0.0, 0.0, 0.0],
+	[0.18, -0.15, -0.55, -1.50, -0.2, 0.25, -0.15],
+	[0.38, 0.10, -0.15, -1.10, 0.0, -0.35, 0.30],
+	[0.55, 0.32, 0.65, -0.55, 1.5, -0.60, 0.50],
+	[0.80, 0.20, 0.50, -0.20, 1.7, -0.30, 0.25],
+	[1.00, 0.00, 0.00, 0.00, 0.0, 0.0, 0.0],
+]
+
+# [lean, twist, arm, wrist, th_l, th_r] do golpe na fase s (0 a 1).
+func _attack_key(s: float) -> Array:
+	s = clampf(s, 0.0, 1.0)
+	var k := 0
+	for i in ATTACK_KEYS.size() - 1:
+		if s >= float(ATTACK_KEYS[i][0]):
+			k = i
+	var a: Array = ATTACK_KEYS[k]
+	var b: Array = ATTACK_KEYS[k + 1]
+	var f := _smooth(float(a[0]), float(b[0]), s)
+	var out := []
+	for i in range(1, 7):
+		out.append(lerpf(a[i], b[i], f))
+	return out
+
 func _pose(c: int) -> void:
 	skel.reset_bone_poses()
 	var lean := 0.0     # tronco para a frente (+)
@@ -283,33 +353,20 @@ func _pose(c: int) -> void:
 		twist = 0.10 * sin(ph)
 		bob = -0.010 * absf(cos(ph)) + 0.006
 		arm = 0.05 * cos(ph * 2.0)
+		cape_state = {"mode": 0, "ph": ph, "s": 0.0, "twist": twist, "twist_lag": twist, "lean": lean}
 	else:
 		var s: float = 1.0 if c == 15 else (float(c - 8) + 0.5) / 8.0
-		var keys := [
-			# t,    lean,  twist, arm,  wrist, th_l, th_r
-			[0.00, 0.00, 0.00, 0.00, 0.0, 0.0, 0.0],
-			[0.18, -0.15, -0.55, -1.50, -0.2, 0.25, -0.15],
-			[0.38, 0.10, -0.15, -1.10, 0.0, -0.35, 0.30],
-			[0.55, 0.32, 0.65, -0.55, 1.5, -0.60, 0.50],
-			[0.80, 0.20, 0.50, -0.20, 1.7, -0.30, 0.25],
-			[1.00, 0.00, 0.00, 0.00, 0.0, 0.0, 0.0],
-		]
-		var k := 0
-		for i in keys.size() - 1:
-			if s >= float(keys[i][0]):
-				k = i
-		var a: Array = keys[k]
-		var b: Array = keys[k + 1]
-		var f := _smooth(float(a[0]), float(b[0]), s)
-		lean = lerpf(a[1], b[1], f)
-		twist = lerpf(a[2], b[2], f)
-		arm = lerpf(a[3], b[3], f)
-		wrist = lerpf(a[4], b[4], f)
-		th_l = lerpf(a[5], b[5], f)
-		th_r = lerpf(a[6], b[6], f)
+		var kv := _attack_key(s)
+		lean = kv[0]
+		twist = kv[1]
+		arm = kv[2]
+		wrist = kv[3]
+		th_l = kv[4]
+		th_r = kv[5]
 		kn_l = 0.5 * absf(th_l)
 		kn_r = 0.5 * absf(th_r)
 		bob = -0.02 * sin(PI * s)
+		cape_state = {"mode": 2 if c == 15 else 1, "ph": 0.0, "s": s, "twist": twist, "twist_lag": _attack_key(s - 0.12)[1], "lean": lean}
 	skel.set_bone_pose_position(idx["Hips"], hips_rest + Vector3(0, bob, 0))
 	_w("Hips", _ry(-twist * 0.5) * _rx(lean * 0.3))
 	# Adução em torno do eixo Z do mundo, depois o balanço da passada em X: a perna anda num plano só.
@@ -330,3 +387,4 @@ func _pose(c: int) -> void:
 		_w(side + "Arm", chest * _rx(arm))
 		_w(side + "ForeArm", chest * _rx(arm))
 		_w(side + "Hand", chest * _rx(arm + wrist))
+	_apply_cape()
