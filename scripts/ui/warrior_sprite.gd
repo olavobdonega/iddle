@@ -6,12 +6,24 @@ extends RefCounted
 const IDLE_ATLAS := preload("res://assets/sprites/warrior_idle.png")
 const WALK_ATLAS := preload("res://assets/sprites/warrior_walk.png")
 # Atlas combinado gerado do modelo 3D (tools/bake_warrior.gd + tools/bake_warrior.py):
-# 16 colunas por 8 linhas de 192 px, corrida 0-7 e ataque 8-15; a coluna 15 também é o repouso.
+# 16 colunas por 8 linhas de 256 px (cobrem 170 px de mundo), corrida 0-7 e ataque 8-15; a coluna 15 também é o repouso.
 # Mesma escala e âncora do modelo 3D ao vivo, então o herói não muda de tamanho entre 2D e 3D.
+# Efeitos da espada (raios, faíscas, brilho e rastro) vêm de folhas prontas: tools/bake_fx.py.
 const COMBINED_PATH := "res://assets/sprites/warrior_combined.png"
-const COMBINED_CELL := Vector2(192, 192)
-const COMBINED_FEET := Vector2(96, 151.2)
-const COMBINED_SCALE := 1.0
+const COMBINED_CELL := Vector2(256, 256)
+const COMBINED_FEET := Vector2(128, 213.8)
+const COMBINED_SCALE := 170.0 / 256.0
+const FX_SHEET := preload("res://assets/sprites/warrior_fx.png")
+const TRAIL_SHEET := preload("res://assets/sprites/warrior_trail.png")
+const SWORD_DATA := preload("res://scripts/ui/warrior_sword_data.gd")
+const FX_FRAME := Vector2(256, 128)
+const FX_BLADE_START := 48.0
+const FX_BLADE_LENGTH := 160.0
+const FX_FRAME_RATE := 24.0
+const TRAIL_CELL := 160.0
+const TRAIL_FEET := Vector2(85, 142)
+const TRAIL_WINDOW := 170.0
+const TIP_GLOW_RADIUS := 15.0
 const ATTACK_ATLAS := preload("res://assets/sprites/warrior_attack.png")
 const ATTACK_CELL := Vector2(170, 170)
 const ATTACK_SCALE := 0.69
@@ -60,7 +72,7 @@ var _combined_atlas: Texture2D
 func _init() -> void:
 	if ResourceLoader.exists(COMBINED_PATH):
 		var candidate := ResourceLoader.load(COMBINED_PATH) as Texture2D
-		if candidate != null and candidate.get_width() == 3072 and candidate.get_height() == 1536:
+		if candidate != null and candidate.get_width() == 4096 and candidate.get_height() == 2048:
 			_combined_atlas = candidate
 
 
@@ -151,7 +163,7 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 	var live_texture: Texture2D
 	if _live_enabled and is_instance_valid(_model):
 		live_texture = _model.texture()
-	if swing >= 0.0 and (live_texture == null or _model.trail == null):
+	if swing >= 0.0 and _combined_atlas == null and (live_texture == null or _model.trail == null):
 		var sector := swing_sector(facing)
 		var start := float(sector["from"])
 		var finish := lerpf(start, float(sector["to"]), smoothstep(0.13, 0.85, swing))
@@ -181,6 +193,39 @@ func _draw_combined(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dic
 	var source := Rect2(Vector2(frame, direction) * COMBINED_CELL, COMBINED_CELL)
 	var destination := Rect2(feet - COMBINED_FEET * COMBINED_SCALE, COMBINED_CELL * COMBINED_SCALE)
 	canvas.draw_texture_rect_region(_combined_atlas, destination, source, tint)
+	_draw_sword_fx(canvas, feet, direction, frame, swing, tint)
+
+
+# Rastro, raios, faíscas e brilho da ponta: só imagens prontas, sem cálculo por quadro.
+func _draw_sword_fx(canvas: CanvasItem, feet: Vector2, direction: int, frame: int, swing: float, tint: Color) -> void:
+	var line: Vector4 = SWORD_DATA.LINES.get("%d_%d" % [direction, frame], Vector4.ZERO)
+	if line == Vector4.ZERO:
+		return
+	var white := Color(1, 1, 1, tint.a)
+	if swing >= 0.0:
+		var step := clampi(floori(swing * 16.0), 0, 15)
+		var cell := TRAIL_CELL * TRAIL_WINDOW / TRAIL_CELL
+		canvas.draw_texture_rect_region(TRAIL_SHEET, Rect2(feet - TRAIL_FEET, Vector2(cell, cell)),
+			Rect2(Vector2(step, direction) * TRAIL_CELL, Vector2(TRAIL_CELL, TRAIL_CELL)), white)
+	var base := feet + Vector2(line.x, line.y)
+	var tip := feet + Vector2(line.z, line.w)
+	var blade := tip - base
+	var length := blade.length()
+	if length < 1.0:
+		return
+	var scale := length / FX_BLADE_LENGTH
+	canvas.draw_set_transform(base, blade.angle(), Vector2(scale, scale))
+	var now := Time.get_ticks_msec() * 0.001
+	var bolt := floori(now * FX_FRAME_RATE) % 8
+	var spark := floori(now * FX_FRAME_RATE * 0.5 + 3.0) % 8
+	var pulse := 0.75 + 0.25 * sin(now * 9.0)
+	var origin := Vector2(-FX_BLADE_START, -FX_FRAME.y * 0.5)
+	canvas.draw_texture_rect_region(FX_SHEET, Rect2(origin, FX_FRAME), Rect2(Vector2(bolt * FX_FRAME.x, 0), FX_FRAME), Color(1, 1, 1, tint.a * pulse))
+	canvas.draw_texture_rect_region(FX_SHEET, Rect2(origin, FX_FRAME), Rect2(Vector2(spark * FX_FRAME.x, FX_FRAME.y), FX_FRAME), Color(1, 1, 1, tint.a * (1.0 if swing >= 0.0 else 0.7)))
+	canvas.draw_set_transform(Vector2.ZERO)
+	var radius := TIP_GLOW_RADIUS * pulse
+	canvas.draw_texture_rect_region(FX_SHEET, Rect2(tip - Vector2(radius, radius), Vector2(radius, radius) * 2.0),
+		Rect2(0, FX_FRAME.y * 2.0, FX_FRAME.y, FX_FRAME.y), Color(1, 1, 1, tint.a * 0.9))
 
 
 func _draw_attack(canvas: CanvasItem, feet: Vector2, direction: int, facing: float, swing: float, tint: Color) -> void:
