@@ -43,7 +43,7 @@ const ENEMY_RADIUS := 18.0             # o golpe acerta se a lâmina tocar qualq
 const SWORD_IMPACT_PHASE := 0.5
 const SWORD_SWING_MAX := 0.30          # duração máxima do giro da espada, em segundos
 const SWORD_BASE_ARC := PI             # abertura do giro sem melhorias (180°); cada nível de "Arco amplo" soma 45° até a volta completa
-const SWORD_SPIN_RADIUS := 50.0        # alcance da lâmina, a partir do centro do corpo, sem melhorias
+const SWORD_SPIN_RADIUS := 62.0        # alcance da lâmina, a partir do centro do corpo, sem melhorias
 const SPAWN_RING_MIN := 700.0          # inimigos nascem num anel logo fora da tela, ao redor do explorador
 const SPAWN_RING_MAX := 950.0
 const EDGE_MARGIN := 80.0
@@ -413,7 +413,7 @@ func _move_player(delta: float) -> void:
 
 # Direção em que o explorador está virado: a do golpe, se estiver atacando.
 func _facing_angle() -> float:
-	return _blade_angle(_swing_t) if _swing_t >= 0.0 else _facing_dir.angle()
+	return _facing_dir.angle()   # o corpo não gira no golpe: só os braços varrem a espada
 
 
 # Abertura total do giro: base de 180° mais o bônus do "Arco amplo"; no máximo uma volta.
@@ -433,7 +433,7 @@ func _blade_angle(t: float) -> float:
 func _anim() -> Dictionary:
 	var spin := {}
 	if _swing_t >= 0.0:
-		spin = {"angle": _blade_angle(_swing_t), "from": _blade_angle(0.0), "radius": _spin_radius()}
+		spin = {"angle": _blade_angle(_swing_t), "from": _blade_angle(0.0)}
 	return _warrior.make_anim(_step_phase, _moving, _swing_t, spin)
 
 

@@ -19,9 +19,16 @@ const FX_FRAME := Vector2(256, 128)
 const FX_BLADE_START := 48.0
 const FX_BLADE_LENGTH := 160.0
 const FX_FRAME_RATE := 24.0
-# Giro da espada: o corpo gira pelas oito direções com este quadro do ataque (lâmina esticada para a frente).
-const SPIN_FRAME := 14
+# Giro da espada: o corpo fica parado e só os braços varrem a lâmina. Folha própria (tools/bake_astro.gd, modo spin):
+# 16 colunas (ângulo da lâmina, de 22,5° em 22,5°, crescendo para a esquerda do herói) por 8 linhas (direção do corpo).
+const SPIN_ATLAS := preload("res://assets/sprites/warrior_spin.png")
+const SPIN_DATA := preload("res://scripts/ui/warrior_spin_data.gd")
+const SPIN_CELL := Vector2(192, 192)
+const SPIN_FEET := Vector2(96, 160.1)
+const SPIN_SCALE := 170.0 / 192.0
+const SPIN_STEPS := 16
 const SPIN_TRAIL_ARC := deg_to_rad(150.0)
+const SPIN_TRAIL_POINTS := 20
 const TIP_GLOW_RADIUS := 15.0
 const ATTACK_ATLAS := preload("res://assets/sprites/warrior_attack.png")
 const ATTACK_CELL := Vector2(170, 170)
@@ -165,8 +172,7 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 		live_texture = _model.texture()
 	var spin: Dictionary = anim.get("spin", {})
 	if swing >= 0.0 and not spin.is_empty():
-		var tail := maxf(float(spin["from"]), float(spin["angle"]) - SPIN_TRAIL_ARC)
-		_draw_trail(canvas, feet + SWING_CENTER, float(spin["radius"]), tail, float(spin["angle"]), swing, tint.a)
+		_draw_spin_trail(canvas, feet, facing, spin, swing, tint.a)
 	elif swing >= 0.0 and _combined_atlas == null and (live_texture == null or _model.trail == null):
 		var sector := swing_sector(facing)
 		var start := float(sector["from"])
@@ -176,7 +182,7 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 		canvas.draw_texture_rect(live_texture, Rect2(feet - LIVE_MODEL.ANCHOR, LIVE_MODEL.DRAW_SIZE), false, tint)
 		return
 	if _combined_atlas != null:
-		_draw_combined(canvas, feet, direction, anim, tint)
+		_draw_combined(canvas, feet, direction, anim, tint, facing)
 		return
 	if swing >= 0.0:
 		_draw_attack(canvas, feet, direction, facing, swing, tint)
@@ -187,24 +193,69 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 
 
 # Um único atlas e uma única âncora para repouso, caminhada e ataque.
-func _draw_combined(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dictionary, tint: Color) -> void:
+func _draw_combined(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dictionary, tint: Color, facing: float) -> void:
 	var swing := float(anim["swing"])
+	var spin: Dictionary = anim.get("spin", {})
+	if swing >= 0.0 and not spin.is_empty():
+		var key := _spin_column(facing, float(spin["angle"]))
+		var spin_source := Rect2(Vector2(key, direction) * SPIN_CELL, SPIN_CELL)
+		var spin_destination := Rect2(feet - SPIN_FEET * SPIN_SCALE, SPIN_CELL * SPIN_SCALE)
+		canvas.draw_texture_rect_region(SPIN_ATLAS, spin_destination, spin_source, tint)
+		_draw_sword_fx(canvas, feet, SPIN_DATA.LINES.get("%d_%d" % [direction, key], Vector4.ZERO), true, tint)
+		return
 	var frame := 15
-	if swing >= 0.0 and not (anim.get("spin", {}) as Dictionary).is_empty():
-		frame = SPIN_FRAME
-	elif swing >= 0.0:
+	if swing >= 0.0:
 		frame = 8 + clampi(floori(swing * 8.0), 0, 7)
 	elif anim["moving"]:
 		frame = floori(fposmod(float(anim["step"]), TAU) / TAU * 8.0) % 8
 	var source := Rect2(Vector2(frame, direction) * COMBINED_CELL, COMBINED_CELL)
 	var destination := Rect2(feet - COMBINED_FEET * COMBINED_SCALE, COMBINED_CELL * COMBINED_SCALE)
 	canvas.draw_texture_rect_region(_combined_atlas, destination, source, tint)
-	_draw_sword_fx(canvas, feet, direction, frame, swing, tint)
+	_draw_sword_fx(canvas, feet, SWORD_DATA.LINES.get("%d_%d" % [direction, frame], Vector4.ZERO), swing >= 0.0, tint)
+
+
+# Coluna do giro para a lâmina em "blade_angle" (ângulo de tela absoluto), com o corpo olhando para a direção da pose.
+func _spin_column(facing: float, blade_angle: float) -> int:
+	var yaw := pose_angle(facing) - blade_angle
+	return posmod(roundi(yaw / (TAU / SPIN_STEPS)), SPIN_STEPS)
+
+
+# Ponta da lâmina (px relativos aos pés) para um ângulo qualquer, interpolando as duas colunas vizinhas.
+func _spin_tip(direction: int, facing: float, blade_angle: float) -> Vector2:
+	var pos := fposmod((pose_angle(facing) - blade_angle) / (TAU / SPIN_STEPS), float(SPIN_STEPS))
+	var a := floori(pos) % SPIN_STEPS
+	var b := (a + 1) % SPIN_STEPS
+	var la: Vector4 = SPIN_DATA.LINES.get("%d_%d" % [direction, a], Vector4.ZERO)
+	var lb: Vector4 = SPIN_DATA.LINES.get("%d_%d" % [direction, b], Vector4.ZERO)
+	return Vector2(la.z, la.w).lerp(Vector2(lb.z, lb.w), pos - floorf(pos))
+
+
+# Rastro do giro: segue a ponta da lâmina (a elipse que ela desenha na tela), do início do arco até o ângulo atual.
+func _draw_spin_trail(canvas: CanvasItem, feet: Vector2, facing: float, spin: Dictionary, swing: float, opacity: float) -> void:
+	var direction := posmod(4 - pose_index(facing), 8)
+	var finish := float(spin["angle"])
+	var start := maxf(float(spin["from"]), finish - SPIN_TRAIL_ARC)
+	if finish - start < 0.02:
+		return
+	var alpha := sin(swing * PI) * opacity
+	var points := PackedVector2Array()
+	var glow := PackedColorArray()
+	var colors := PackedColorArray()
+	var core := PackedColorArray()
+	for i in SPIN_TRAIL_POINTS + 1:
+		var t := float(i) / SPIN_TRAIL_POINTS
+		points.append(feet + _spin_tip(direction, facing, lerpf(start, finish, t)))
+		var color := TIP.lerp(BLADE, t)
+		glow.append(Color(color, alpha * t * 0.26))
+		colors.append(Color(color, alpha * t * 0.84))
+		core.append(Color(CORE, alpha * t * t))
+	canvas.draw_polyline_colors(points, glow, 13.0, true)
+	canvas.draw_polyline_colors(points, colors, 5.0, true)
+	canvas.draw_polyline_colors(points, core, 1.8, true)
 
 
 # Raios, faíscas e brilho da ponta: só imagens prontas, sem cálculo por quadro.
-func _draw_sword_fx(canvas: CanvasItem, feet: Vector2, direction: int, frame: int, swing: float, tint: Color) -> void:
-	var line: Vector4 = SWORD_DATA.LINES.get("%d_%d" % [direction, frame], Vector4.ZERO)
+func _draw_sword_fx(canvas: CanvasItem, feet: Vector2, line: Vector4, attacking: bool, tint: Color) -> void:
 	if line == Vector4.ZERO:
 		return
 	var base := feet + Vector2(line.x, line.y)
@@ -221,7 +272,7 @@ func _draw_sword_fx(canvas: CanvasItem, feet: Vector2, direction: int, frame: in
 	var pulse := 0.75 + 0.25 * sin(now * 9.0)
 	var origin := Vector2(-FX_BLADE_START, -FX_FRAME.y * 0.5)
 	canvas.draw_texture_rect_region(FX_SHEET, Rect2(origin, FX_FRAME), Rect2(Vector2(bolt * FX_FRAME.x, 0), FX_FRAME), Color(1, 1, 1, tint.a * pulse))
-	canvas.draw_texture_rect_region(FX_SHEET, Rect2(origin, FX_FRAME), Rect2(Vector2(spark * FX_FRAME.x, FX_FRAME.y), FX_FRAME), Color(1, 1, 1, tint.a * (1.0 if swing >= 0.0 else 0.7)))
+	canvas.draw_texture_rect_region(FX_SHEET, Rect2(origin, FX_FRAME), Rect2(Vector2(spark * FX_FRAME.x, FX_FRAME.y), FX_FRAME), Color(1, 1, 1, tint.a * (1.0 if attacking else 0.7)))
 	canvas.draw_set_transform(Vector2.ZERO)
 	var radius := TIP_GLOW_RADIUS * pulse
 	canvas.draw_texture_rect_region(FX_SHEET, Rect2(tip - Vector2(radius, radius), Vector2(radius, radius) * 2.0),

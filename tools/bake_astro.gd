@@ -49,6 +49,9 @@ func _initialize() -> void:
 	_load_model(args[0])
 	for i in 4:
 		await process_frame
+	if args.size() > 2 and args[2] == "spin":
+		await _bake_spin(out)
+		return
 	for d in 8:
 		var facing := deg_to_rad((d - 2) * 45.0)
 		for c in 16:
@@ -63,6 +66,29 @@ func _initialize() -> void:
 			var b2: Vector2 = cam.unproject_position(line[0]) / 4.0 - Vector2(96, 151.2)
 			var t2: Vector2 = cam.unproject_position(line[1]) / 4.0 - Vector2(96, 151.2)
 			sword_data["%d_%d" % [d, c]] = [snappedf(b2.x, 0.01), snappedf(b2.y, 0.01), snappedf(t2.x, 0.01), snappedf(t2.y, 0.01)]
+	var f := FileAccess.open("%s/sword.json" % out, FileAccess.WRITE)
+	f.store_string(JSON.stringify(sword_data))
+	f.close()
+	print("BAKE OK")
+	quit()
+
+# Folha do giro: 8 direções do corpo x 16 ângulos da lâmina (colunas), corpo parado.
+func _bake_spin(out: String) -> void:
+	for d in 8:
+		var facing := deg_to_rad((d - 2) * 45.0)
+		for k in SPIN_STEPS:
+			_pose(100 + k)
+			rig_root.rotation.y = PI / 2.0 - facing
+			var line := _blade_line()
+			_place_blade(line[0], line[1], k)
+			await process_frame
+			await process_frame
+			vp.get_texture().get_image().save_png("%s/%d_%02d.png" % [out, d, k])
+			var b2: Vector2 = cam.unproject_position(line[0]) / 4.0 - Vector2(96, 151.2)
+			var t2: Vector2 = cam.unproject_position(line[1]) / 4.0 - Vector2(96, 151.2)
+			sword_data["%d_%d" % [d, k]] = [snappedf(b2.x, 0.01), snappedf(b2.y, 0.01), snappedf(t2.x, 0.01), snappedf(t2.y, 0.01)]
+			if d == 2:
+				print("k=%d yaw alvo=%.0f obtido=%.0f arm psi=%.0f" % [k, k * 22.5, rad_to_deg(wrapf(_blade_yaw(), 0, TAU)), rad_to_deg(spin_psi)])
 	var f := FileAccess.open("%s/sword.json" % out, FileAccess.WRITE)
 	f.store_string(JSON.stringify(sword_data))
 	f.close()
@@ -330,7 +356,59 @@ func _attack_key(s: float) -> Array:
 		out.append(lerpf(a[i], b[i], f))
 	return out
 
+# Giro só com os braços: o corpo fica parado olhando para a frente e a espada varre um círculo
+# na horizontal. c = 100 + k, com k de 0 a 15 passos de 22,5° (0 = lâmina para a frente do herói).
+const SPIN_STEPS := 16
+const SPIN_LEAN := 0.15
+const SPIN_ARM := -0.2
+const SPIN_WRIST := 1.7
+const SPIN_TWIST_SHARE := 0.25          # parte do giro que o tronco acompanha
+const SPIN_TWIST_MAX := 0.6
+const SPIN_BLADE_BIAS := 0.0            # ajuste fino: ângulo da lâmina quando o braço está sem giro
+var spin_psi := 0.0
+
+# Ângulo (rad) da lâmina no plano horizontal do herói: 0 = para a frente (+Z do modelo), positivo = para a esquerda.
+func _blade_yaw() -> float:
+	var l := _blade_line()
+	var rel: Vector3 = l[1] - l[0]
+	return atan2(rel.x, rel.z)
+
+# Pose do giro para o ângulo de lâmina alvo "yaw" (0 = frente): acha o giro do braço que o produz.
+func _pose_spin(yaw: float) -> void:
+	var saved_rotation := rig_root.rotation.y
+	rig_root.rotation.y = 0.0               # a medição do ângulo da lâmina é feita sem girar o corpo
+	skel.reset_bone_poses()
+	cape_state = {"mode": 2, "ph": 0.0, "s": 1.0, "twist": 0.0, "twist_lag": 0.0, "lean": SPIN_LEAN}
+	var twist := clampf(yaw * SPIN_TWIST_SHARE, -SPIN_TWIST_MAX, SPIN_TWIST_MAX)
+	skel.set_bone_pose_position(idx["Hips"], hips_rest)
+	_w("Hips", _rx(SPIN_LEAN * 0.3))
+	_w("Spine", _ry(twist * 0.25) * _rx(SPIN_LEAN * 0.35))
+	_w("Spine1", _ry(twist * 0.6) * _rx(SPIN_LEAN * 0.7))
+	var chest := _ry(twist) * _rx(SPIN_LEAN)
+	_w("Spine2", chest)
+	_w("Neck", _ry(twist * 0.5) * _rx(SPIN_LEAN * 0.5))
+	_w("Head", _ry(twist * 0.3) * _rx(SPIN_LEAN * 0.25))
+	# Procura por bisseção/iteração o giro do braço que deixa a lâmina em "yaw".
+	var psi := deg_to_rad(-119.0) + yaw * 0.83   # estimativa medida; as iterações acertam o resto
+	for it in 8:
+		_spin_arms(chest, psi)
+		var err := wrapf(yaw - (_blade_yaw() + SPIN_BLADE_BIAS), -PI, PI)
+		psi += err
+	_spin_arms(chest, psi)
+	spin_psi = psi
+	_apply_cape()
+	rig_root.rotation.y = saved_rotation
+
+func _spin_arms(chest: Basis, psi: float) -> void:
+	for side in ["Left", "Right"]:
+		_w(side + "Arm", _ry(psi) * chest * _rx(SPIN_ARM))
+		_w(side + "ForeArm", _ry(psi) * chest * _rx(SPIN_ARM))
+		_w(side + "Hand", _ry(psi) * chest * _rx(SPIN_ARM + SPIN_WRIST))
+
 func _pose(c: int) -> void:
+	if c >= 100:
+		_pose_spin(float(c - 100) / SPIN_STEPS * TAU)
+		return
 	skel.reset_bone_poses()
 	var lean := 0.0     # tronco para a frente (+)
 	var twist := 0.0    # tronco gira para a esquerda do herói (+)
