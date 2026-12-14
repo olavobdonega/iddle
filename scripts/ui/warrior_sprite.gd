@@ -14,15 +14,14 @@ const COMBINED_CELL := Vector2(256, 256)
 const COMBINED_FEET := Vector2(128, 213.8)
 const COMBINED_SCALE := 170.0 / 256.0
 const FX_SHEET := preload("res://assets/sprites/warrior_fx.png")
-const TRAIL_SHEET := preload("res://assets/sprites/warrior_trail.png")
 const SWORD_DATA := preload("res://scripts/ui/warrior_sword_data.gd")
 const FX_FRAME := Vector2(256, 128)
 const FX_BLADE_START := 48.0
 const FX_BLADE_LENGTH := 160.0
 const FX_FRAME_RATE := 24.0
-const TRAIL_CELL := 160.0
-const TRAIL_FEET := Vector2(85, 142)
-const TRAIL_WINDOW := 170.0
+# Giro da espada: o corpo gira pelas oito direções com este quadro do ataque (lâmina esticada para a frente).
+const SPIN_FRAME := 14
+const SPIN_TRAIL_ARC := deg_to_rad(150.0)
 const TIP_GLOW_RADIUS := 15.0
 const ATTACK_ATLAS := preload("res://assets/sprites/warrior_attack.png")
 const ATTACK_CELL := Vector2(170, 170)
@@ -131,8 +130,9 @@ func pose_index(facing: float) -> int:
 #   step    fase da passada (radianos), avança com a distância percorrida
 #   moving  indica se houve deslocamento neste quadro
 #   swing   fase do golpe (0 a 1), ou -1 sem golpe
-static func make_anim(step: float, moving: bool, swing: float) -> Dictionary:
-	return {"step": step, "moving": moving, "swing": swing}
+#   spin    giro da espada do explorador: {"angle": ângulo atual da lâmina, "from": início, "radius": alcance}
+static func make_anim(step: float, moving: bool, swing: float, spin: Dictionary = {}) -> Dictionary:
+	return {"step": step, "moving": moving, "swing": swing, "spin": spin}
 
 
 # Direção (em radianos) da pose usada para desenhar quem olha para "facing": a arte tem só 8 direções.
@@ -163,7 +163,11 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 	var live_texture: Texture2D
 	if _live_enabled and is_instance_valid(_model):
 		live_texture = _model.texture()
-	if swing >= 0.0 and _combined_atlas == null and (live_texture == null or _model.trail == null):
+	var spin: Dictionary = anim.get("spin", {})
+	if swing >= 0.0 and not spin.is_empty():
+		var tail := maxf(float(spin["from"]), float(spin["angle"]) - SPIN_TRAIL_ARC)
+		_draw_trail(canvas, feet + SWING_CENTER, float(spin["radius"]), tail, float(spin["angle"]), swing, tint.a)
+	elif swing >= 0.0 and _combined_atlas == null and (live_texture == null or _model.trail == null):
 		var sector := swing_sector(facing)
 		var start := float(sector["from"])
 		var finish := lerpf(start, float(sector["to"]), smoothstep(0.13, 0.85, swing))
@@ -186,7 +190,9 @@ func draw(canvas: CanvasItem, feet: Vector2, facing: float, anim: Dictionary, ti
 func _draw_combined(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dictionary, tint: Color) -> void:
 	var swing := float(anim["swing"])
 	var frame := 15
-	if swing >= 0.0:
+	if swing >= 0.0 and not (anim.get("spin", {}) as Dictionary).is_empty():
+		frame = SPIN_FRAME
+	elif swing >= 0.0:
 		frame = 8 + clampi(floori(swing * 8.0), 0, 7)
 	elif anim["moving"]:
 		frame = floori(fposmod(float(anim["step"]), TAU) / TAU * 8.0) % 8
@@ -196,17 +202,11 @@ func _draw_combined(canvas: CanvasItem, feet: Vector2, direction: int, anim: Dic
 	_draw_sword_fx(canvas, feet, direction, frame, swing, tint)
 
 
-# Rastro, raios, faíscas e brilho da ponta: só imagens prontas, sem cálculo por quadro.
+# Raios, faíscas e brilho da ponta: só imagens prontas, sem cálculo por quadro.
 func _draw_sword_fx(canvas: CanvasItem, feet: Vector2, direction: int, frame: int, swing: float, tint: Color) -> void:
 	var line: Vector4 = SWORD_DATA.LINES.get("%d_%d" % [direction, frame], Vector4.ZERO)
 	if line == Vector4.ZERO:
 		return
-	var white := Color(1, 1, 1, tint.a)
-	if swing >= 0.0:
-		var step := clampi(floori(swing * 16.0), 0, 15)
-		var cell := TRAIL_CELL * TRAIL_WINDOW / TRAIL_CELL
-		canvas.draw_texture_rect_region(TRAIL_SHEET, Rect2(feet - TRAIL_FEET, Vector2(cell, cell)),
-			Rect2(Vector2(step, direction) * TRAIL_CELL, Vector2(TRAIL_CELL, TRAIL_CELL)), white)
 	var base := feet + Vector2(line.x, line.y)
 	var tip := feet + Vector2(line.z, line.w)
 	var blade := tip - base

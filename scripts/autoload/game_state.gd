@@ -26,7 +26,7 @@ const LEVEL_OFFER_GAP := 12.0  # segundos mínimos entre duas telas de melhoria 
 const LEVEL_OFFER_GAP_STEP := 2.0  # o intervalo cresce 2 s por nível depois do 3º, até LEVEL_OFFER_GAP
 const MAGNET_BONUS := 60.0
 const REACH_STEP := 18.0
-const ARC_STEP := 15.0     # graus
+const ARC_STEP := 45.0     # graus de giro a mais por nível (180° base; 4 níveis = volta completa)
 const STRIDE_STEP := 0.15
 const ARMOR_STEP := 2.0
 const REGEN_STEP := 0.5
@@ -72,7 +72,7 @@ var pickup_bonus := 0.0
 var speed_bonus := 0.0
 var sword_level := 0
 var reach_bonus := 0.0      # alcance extra da espada, em pixels
-var arc_bonus := 0.0        # abertura extra do golpe, em radianos
+var arc_bonus := 0.0        # abertura extra do giro da espada, em radianos
 var armor := 0.0            # defesa extra contra ataques
 var regen := 0.0            # vida recuperada por segundo
 var xp_per_crystal := 1     # XP por cristal coletado

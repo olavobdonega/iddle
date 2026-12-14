@@ -217,7 +217,7 @@ const UPGRADES := [
 	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada criatura derrotada", "cost": 40, "max": 2},
 	{"id": "sword", "name": "Espada veloz", "desc": "+25% de velocidade de ataque da espada", "cost": 30, "max": 6},
 	{"id": "reach", "name": "Espada longa", "desc": "+18 de alcance da espada", "cost": 25, "max": 4},
-	{"id": "arc", "name": "Arco amplo", "desc": "+15° de abertura no golpe da espada", "cost": 25, "max": 4},
+	{"id": "arc", "name": "Arco amplo", "desc": "+45° no giro da espada (4 níveis = volta completa)", "cost": 25, "max": 4},
 	{"id": "stride", "name": "Passos leves", "desc": "+15% de velocidade de movimento", "cost": 30, "max": 4},
 	{"id": "magnet", "name": "Ímã de cristais", "desc": "Coleta cristais e itens de mais longe", "cost": 20, "max": 3},
 	{"id": "harvest", "name": "Garimpeiro", "desc": "Cada orbe rende 1 a mais", "cost": 35, "max": 3},

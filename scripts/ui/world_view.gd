@@ -41,7 +41,9 @@ const SPAWN_ANGLE_JITTER := 0.25       # variação aleatória do ângulo de nas
 const FRONT_DOT := 0.5                 # cos(60°): golpes dentro desse cone são aparados pela espada
 const ENEMY_RADIUS := 18.0             # o golpe acerta se a lâmina tocar qualquer parte do corpo
 const SWORD_IMPACT_PHASE := 0.5
-const SWORD_SWING_MAX := 0.22          # duração visual máxima de um golpe, em segundos
+const SWORD_SWING_MAX := 0.30          # duração máxima do giro da espada, em segundos
+const SWORD_BASE_ARC := PI             # abertura do giro sem melhorias (180°); cada nível de "Arco amplo" soma 45° até a volta completa
+const SWORD_SPIN_RADIUS := 50.0        # alcance da lâmina, a partir do centro do corpo, sem melhorias
 const SPAWN_RING_MIN := 700.0          # inimigos nascem num anel logo fora da tela, ao redor do explorador
 const SPAWN_RING_MAX := 950.0
 const EDGE_MARGIN := 80.0
@@ -85,7 +87,8 @@ var _sap_timer := 0.0
 var _sword_timer := 0.0
 var _swing_t := -1.0                    # progresso do golpe visual (-1 = sem golpe)
 var _swing_duration := SWORD_SWING_MAX
-var _swing_angle := 0.0
+var _swing_angle := 0.0                 # direção do herói quando o giro começou
+var _swing_hit: Dictionary = {}          # inimigos já cortados neste giro
 var _show_attack_debug := false
 var _hit_flash := 0.0
 var _hurt_grace := 0.0
@@ -410,25 +413,42 @@ func _move_player(delta: float) -> void:
 
 # Direção em que o explorador está virado: a do golpe, se estiver atacando.
 func _facing_angle() -> float:
-	return _swing_angle if _swing_t >= 0.0 else _facing_dir.angle()
+	return _blade_angle(_swing_t) if _swing_t >= 0.0 else _facing_dir.angle()
+
+
+# Abertura total do giro: base de 180° mais o bônus do "Arco amplo"; no máximo uma volta.
+func _spin_arc() -> float:
+	return minf(TAU, SWORD_BASE_ARC + GameState.arc_bonus)
+
+
+# Ângulo da lâmina na fase t do giro: parte de metade do arco antes da frente e termina metade depois,
+# acelerando no meio e desacelerando nas pontas.
+func _blade_angle(t: float) -> float:
+	var arc := _spin_arc()
+	var eased := 0.5 - 0.5 * cos(PI * clampf(t, 0.0, 1.0))
+	return _swing_angle - arc * 0.5 + arc * eased
 
 
 # Estado da animação do explorador.
 func _anim() -> Dictionary:
-	return _warrior.make_anim(_step_phase, _moving, _swing_t)
+	var spin := {}
+	if _swing_t >= 0.0:
+		spin = {"angle": _blade_angle(_swing_t), "from": _blade_angle(0.0), "radius": _spin_radius()}
+	return _warrior.make_anim(_step_phase, _moving, _swing_t, spin)
 
 
-# Setor de acerto do golpe: a área do rastro do ataque em cada direção,
-# mais as melhorias de alcance (raio) e abertura (para os dois lados).
-func _sword_sector() -> Dictionary:
-	var art: Dictionary = _warrior.swing_sector(_facing_angle())
-	var from := float(art["from"]) - GameState.arc_bonus
-	var to := minf(float(art["to"]) + GameState.arc_bonus, from + TAU)
+func _spin_radius() -> float:
+	return SWORD_SPIN_RADIUS + GameState.reach_bonus
+
+
+# Faixa varrida pela lâmina entre duas fases do giro (usada no acerto e no modo de depuração).
+func _sword_sector(from_phase := 0.0, to_phase := 1.0) -> Dictionary:
+	var from := _blade_angle(from_phase)
 	return {
-		"center": _player_pos + (art["center"] as Vector2),
-		"radius": float(art["radius"]) + GameState.reach_bonus,
+		"center": _player_pos + (_warrior.SWING_CENTER as Vector2),
+		"radius": _spin_radius(),
 		"from": from,
-		"to": to,
+		"to": from + (_blade_angle(to_phase) - from),
 	}
 
 
@@ -438,27 +458,30 @@ func _angle_in_range(angle: float, from: float, to: float) -> bool:
 	return fposmod(angle - from, TAU) <= to - from
 
 
-# A espada golpeia automaticamente na direção em que o explorador está virado.
+# A espada gira sozinha em volta do herói: o arco depende do nível de "Arco amplo".
+# O dano é aplicado a quem a lâmina atravessa a cada quadro, uma vez por inimigo em cada giro.
 func _update_sword(delta: float) -> void:
 	if _swing_t >= 0.0:
 		var previous_phase := _swing_t
 		_swing_t += delta / _swing_duration
-		if previous_phase < SWORD_IMPACT_PHASE and _swing_t >= SWORD_IMPACT_PHASE:
-			_strike()
+		_sweep(previous_phase, minf(_swing_t, 1.0))
 		if _swing_t >= 1.0:
 			_swing_t = -1.0
 
 	_sword_timer -= delta
 	if _sword_timer <= 0.0:
 		_sword_timer = GameState.sword_cooldown()
-		_swing_duration = minf(SWORD_SWING_MAX, _sword_timer * 0.5)
+		_swing_duration = minf(SWORD_SWING_MAX, _sword_timer * 0.8)
 		_swing_angle = _facing_dir.angle()
+		_swing_hit.clear()
 		_swing_t = 0.0
 
 
-func _strike() -> void:
+func _sweep(from_phase: float, to_phase: float) -> void:
+	var sector := _sword_sector(from_phase, to_phase)
 	for e in _enemies:
-		if e["alive"] and _in_sword_area(e["pos"]):
+		if e["alive"] and not _swing_hit.has(e) and _in_sector(e["pos"], sector):
+			_swing_hit[e] = true
 			var dmg := maxf(1.0, GameState.player_atk() - float(e["data"]["def"]))
 			e["hp"] = float(e["hp"]) - dmg
 			e["flash"] = HIT_FLASH_TIME
@@ -468,18 +491,15 @@ func _strike() -> void:
 				_kill(e)
 
 
-# Área de acerto: o setor do rastro, considerando o corpo do inimigo. Quem está encostado na frente
-# do explorador também é cortado.
-func _in_sword_area(pos: Vector2) -> bool:
-	var rel := pos - _player_pos
-	if rel.length() <= CONTACT_RANGE and Vector2.from_angle(_swing_angle).dot(rel.normalized()) >= FRONT_DOT:
-		return true
-	var sector := _sword_sector()
+# Dentro do raio da lâmina e do trecho já varrido, considerando o corpo do inimigo.
+func _in_sector(pos: Vector2, sector: Dictionary) -> bool:
 	var to_enemy := pos - (sector["center"] as Vector2)
 	var dist := to_enemy.length()
 	if dist > float(sector["radius"]) + ENEMY_RADIUS:
 		return false
 	var margin := asin(minf(1.0, ENEMY_RADIUS / maxf(dist, ENEMY_RADIUS)))
+	if dist <= ENEMY_RADIUS:
+		return true
 	return _angle_in_range(to_enemy.angle(), float(sector["from"]) - margin, float(sector["to"]) + margin)
 
 
@@ -832,22 +852,8 @@ func _draw_player() -> void:
 	draw_circle(_player_pos, 18.0, Color(0, 0, 0, 0.3))
 	var tint := Color(1, 0.45, 0.45, 1) if _hit_flash > 0.0 else Color.WHITE
 	var feet := _player_pos - _camera
-	if _warrior.is_impact_frame(_swing_t) and (GameState.reach_bonus > 0.0 or GameState.arc_bonus > 0.0):
-		_draw_sector(_sword_sector(), Color(1, 1, 1, 0.16))
 	_warrior.draw(self, feet, _facing_angle(), _anim(), tint)
 	draw_set_transform(-_camera)
-
-
-# Com melhorias de alcance ou abertura, a área de acerto passa do rastro base:
-# esse setor claro mostra a área real no quadro de impacto.
-func _draw_sector(sector: Dictionary, color: Color) -> void:
-	var center: Vector2 = sector["center"]
-	var points := PackedVector2Array([center])
-	const STEPS := 32
-	for i in STEPS + 1:
-		var angle := lerpf(float(sector["from"]), float(sector["to"]), float(i) / STEPS)
-		points.append(center + Vector2.from_angle(angle) * float(sector["radius"]))
-	draw_colored_polygon(points, color)
 
 
 func _draw_attack_debug() -> void:
