@@ -7,6 +7,7 @@ const UNITS_PER_PIXEL := 4.6 / 144.0          # mesma câmera do herói 3D do jo
 const DRAW_SIZE := Vector2(192, 192)
 const HERO_PX := 104.0                        # altura do capacete na célula de 192 px
 const MODEL_HEAD_TOP := 0.96                  # altura do capacete no modelo
+const RUN_GATHER := 0.5                       # rad de adução das coxas na corrida
 const S := HERO_PX * UNITS_PER_PIXEL / MODEL_HEAD_TOP
 var skel: Skeleton3D
 var vp: SubViewport
@@ -102,6 +103,9 @@ func _w(bone: String, r: Basis) -> void:
 	var target: Basis = r * skel.get_bone_global_rest(i).basis
 	skel.set_bone_pose_rotation(i, (parent_g.orthonormalized().inverse() * target).orthonormalized().get_rotation_quaternion())
 
+func _rz(a: float) -> Basis:
+	return Basis(Vector3.BACK, a)
+
 func _rx(a: float) -> Basis:
 	return Basis(Vector3.RIGHT, a)
 
@@ -115,6 +119,7 @@ func _pose(c: int) -> void:
 	var bob := 0.0
 	var arm := 0.0      # braços inteiros (negativo = sobem à frente da cabeça)
 	var wrist := 0.0    # giro extra do pulso: inclina a lâmina (negativo = para trás, positivo = para frente/baixo)
+	var gather := 0.0   # junta as pernas sob o corpo (a pose de combate do modelo é bem aberta)
 	var th_l := 0.0
 	var th_r := 0.0
 	var kn_l := 0.0
@@ -125,6 +130,7 @@ func _pose(c: int) -> void:
 		th_r = 0.75 * sin(ph)
 		kn_l = 0.9 * maxf(0.0, cos(ph))
 		kn_r = 0.9 * maxf(0.0, -cos(ph))
+		gather = RUN_GATHER
 		lean = 0.20
 		twist = 0.10 * sin(ph)
 		bob = -0.010 * absf(cos(ph)) + 0.006
@@ -158,10 +164,11 @@ func _pose(c: int) -> void:
 		bob = -0.02 * sin(PI * s)
 	skel.set_bone_pose_position(idx["Hips"], hips_rest + Vector3(0, bob, 0))
 	_w("Hips", _ry(-twist * 0.5) * _rx(lean * 0.3))
-	_w("LeftUpLeg", _rx(th_l))
+	# Adução em torno do eixo Z do mundo, depois o balanço da passada em X: a perna anda num plano só.
+	_w("LeftUpLeg", _rx(th_l) * _rz(-gather))
 	_w("LeftLeg", _rx(th_l + kn_l))
 	_w("LeftFoot", _rx(-0.5 * (th_l + kn_l)))
-	_w("RightUpLeg", _rx(th_r))
+	_w("RightUpLeg", _rx(th_r) * _rz(gather))
 	_w("RightLeg", _rx(th_r + kn_r))
 	_w("RightFoot", _rx(-0.5 * (th_r + kn_r)))
 	var chest: Basis
