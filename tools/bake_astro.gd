@@ -7,7 +7,11 @@ const UNITS_PER_PIXEL := 4.6 / 144.0          # mesma câmera do herói 3D do jo
 const DRAW_SIZE := Vector2(192, 192)
 const HERO_PX := 104.0                        # altura do capacete na célula de 192 px
 const MODEL_HEAD_TOP := 0.96                  # altura do capacete no modelo
-const RUN_GATHER := 0.5                       # rad de adução das coxas na corrida
+# Adução (rad) na corrida: a pose de combate do modelo é bem aberta, então coxas e canelas são
+# trazidas para baixo do quadril. Valores por lado, porque o modelo não é simétrico.
+const GATHER_THIGH := 0.66
+const GATHER_SHIN_L := 0.13
+const GATHER_SHIN_R := 0.28
 const S := HERO_PX * UNITS_PER_PIXEL / MODEL_HEAD_TOP
 var skel: Skeleton3D
 var vp: SubViewport
@@ -47,12 +51,12 @@ func _scene() -> void:
 	e.background_color = Color(0, 0, 0, 0)
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color("#b9cee5")
-	e.ambient_light_energy = 0.9
+	e.ambient_light_energy = 0.62
 	env.environment = e
 	vp.add_child(env)
-	_light(Vector3(3, 5, 5), Color("#fff0dd"), 1.5)
-	_light(Vector3(-4, 2, 2), Color("#8fc8ff"), 0.65)
-	_light(Vector3(1, 3, -4), Color("#b4a3ff"), 1.0)
+	_light(Vector3(3, 5, 5), Color("#fff0dd"), 1.9)
+	_light(Vector3(-4, 2, 2), Color("#8fc8ff"), 0.8)
+	_light(Vector3(1, 3, -4), Color("#b4a3ff"), 1.3)
 	var cam := Camera3D.new()
 	vp.add_child(cam)
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -130,7 +134,7 @@ func _pose(c: int) -> void:
 		th_r = 0.75 * sin(ph)
 		kn_l = 0.9 * maxf(0.0, cos(ph))
 		kn_r = 0.9 * maxf(0.0, -cos(ph))
-		gather = RUN_GATHER
+		gather = 1.0
 		lean = 0.20
 		twist = 0.10 * sin(ph)
 		bob = -0.010 * absf(cos(ph)) + 0.006
@@ -165,12 +169,12 @@ func _pose(c: int) -> void:
 	skel.set_bone_pose_position(idx["Hips"], hips_rest + Vector3(0, bob, 0))
 	_w("Hips", _ry(-twist * 0.5) * _rx(lean * 0.3))
 	# Adução em torno do eixo Z do mundo, depois o balanço da passada em X: a perna anda num plano só.
-	_w("LeftUpLeg", _rx(th_l) * _rz(-gather))
-	_w("LeftLeg", _rx(th_l + kn_l))
-	_w("LeftFoot", _rx(-0.5 * (th_l + kn_l)))
-	_w("RightUpLeg", _rx(th_r) * _rz(gather))
-	_w("RightLeg", _rx(th_r + kn_r))
-	_w("RightFoot", _rx(-0.5 * (th_r + kn_r)))
+	_w("LeftUpLeg", _rx(th_l) * _rz(-GATHER_THIGH * gather))
+	_w("LeftLeg", _rx(th_l + kn_l) * _rz(-GATHER_SHIN_L * gather))
+	_w("LeftFoot", _rx(-0.5 * (th_l + kn_l)) * _rz(-GATHER_SHIN_L * gather))
+	_w("RightUpLeg", _rx(th_r) * _rz(GATHER_THIGH * gather))
+	_w("RightLeg", _rx(th_r + kn_r) * _rz(GATHER_SHIN_R * gather))
+	_w("RightFoot", _rx(-0.5 * (th_r + kn_r)) * _rz(GATHER_SHIN_R * gather))
 	var chest: Basis
 	_w("Spine", _ry(twist * 0.25) * _rx(lean * 0.35))
 	_w("Spine1", _ry(twist * 0.6) * _rx(lean * 0.7))
