@@ -556,8 +556,12 @@ func _show_workshop() -> void:
 
 
 # Comprar atualiza só a lista e o saldo, sem fechar a janela nem voltar a rolagem ao topo.
+func _hp_text() -> String:
+	return String.num(ceilf(GameState.hp * 10.0) / 10.0, 1).replace(".", ",")
+
+
 func _refresh_shop() -> void:
-	_shop_status.text = "Orbes: %s    Vida: %d/%d" % [GameState.orb_balance(), int(GameState.hp), int(GameState.max_hp())]
+	_shop_status.text = "Orbes: %s    Vida: %s/%d" % [GameState.orb_balance(), _hp_text(), int(GameState.max_hp())]
 	_fill_upgrades(_shop_list, _refresh_shop)
 
 
@@ -584,7 +588,7 @@ func _on_run_ended(summary: Dictionary) -> void:
 # ---------- Atualização ----------
 
 func _refresh() -> void:
-	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %s\nVida %d/%d   Força %d   Agilidade %d   Espada %d" % [
+	_hud.text = "Bioma %d: %s  ·  %s\nNível %d (XP %d/%d)   Orbes %s\nVida %s/%d   Força %d   Agilidade %d   Espada %d" % [
 		GameState.floor_index + 1,
 		GameState.zone()["name"],
 		GameState.time_text(),
@@ -592,7 +596,7 @@ func _refresh() -> void:
 		GameState.xp,
 		GameState.xp_need,
 		GameState.orb_balance(),
-		int(GameState.hp),
+		_hp_text(),
 		int(GameState.max_hp()),
 		GameState.run_force,
 		GameState.run_agi,
