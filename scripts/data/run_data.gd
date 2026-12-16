@@ -10,7 +10,8 @@ const PLAYABLE_BIOMES := 1      # biomas já jogáveis (foco atual: bioma 1)
 const BIOME_TIME := 20.0 * 60.0 # duração de cada bioma em segundos
 const PLAYTEST_TIME := 4.0 * 60.0
 const TIER_COUNT := 4          # a cada 1/4 da run (5 min nos 20 min) chega um inimigo novo
-const WAVE_REWARD_ORBS := 40
+const WAVE_REWARD_ORBS := 5
+const REGEN_INTERVALS := [2.0, 1.5, 1.0, 0.5]
 
 # Poderes: ataques automáticos. A cada nível da run, o jogador escolhe um poder novo (até MAX_POWERS
 # diferentes) ou sobe o nível de um que já tem (até POWER_MAX_LEVEL). Somem quando a run acaba.
@@ -213,8 +214,8 @@ const UPGRADES := [
 	{"id": "vitality", "name": "Vitalidade", "desc": "+10 de vida máxima", "cost": 15, "max": 10},
 	{"id": "agility", "name": "Agilidade", "desc": "+1 de defesa contra ataques", "cost": 15, "max": 10},
 	{"id": "armor", "name": "Couraça", "desc": "+2 de defesa contra ataques", "cost": 25, "max": 5},
-	{"id": "regen", "name": "Regeneração", "desc": "Recupera 0,5 de vida por segundo", "cost": 25, "max": 4},
-	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 5 de vida a cada criatura derrotada", "cost": 40, "max": 2},
+	{"id": "regen", "name": "Regeneração", "desc": "Recupera 0,5 de vida a cada 2 s. Cada nível seguinte reduz o intervalo em 0,5 s.", "cost": 25, "max": 4},
+	{"id": "lifesteal", "name": "Vampirismo", "desc": "Recupera 0,5 de vida por nível a cada abate (máximo de 1)", "cost": 40, "max": 2},
 	{"id": "sword", "name": "Espada veloz", "desc": "+25% de velocidade de ataque da espada", "cost": 30, "max": 6},
 	{"id": "reach", "name": "Espada longa", "desc": "+18 de alcance da espada", "cost": 25, "max": 4},
 	{"id": "arc", "name": "Arco amplo", "desc": "+45° no giro da espada (4 níveis = volta completa)", "cost": 25, "max": 4},

@@ -30,7 +30,7 @@ const ARC_STEP := 45.0     # graus de giro a mais por nível (180° base; 4 nív
 const STRIDE_STEP := 0.15
 const ARMOR_STEP := 2.0
 const REGEN_STEP := 0.5
-const LIFESTEAL_STEP := 5.0
+const LIFESTEAL_STEP := 0.5
 const SWORD_BASE_COOLDOWN := 0.9      # segundos entre golpes da espada, sem melhorias
 const SWORD_SPEED_STEP := 0.25        # cada melhoria de espada aumenta a velocidade em 25%
 
@@ -74,7 +74,8 @@ var sword_level := 0
 var reach_bonus := 0.0      # alcance extra da espada, em pixels
 var arc_bonus := 0.0        # abertura extra do giro da espada, em radianos
 var armor := 0.0            # defesa extra contra ataques
-var regen := 0.0            # vida recuperada por segundo
+var _regen_interval := 0.0
+var _regen_elapsed := 0.0
 var xp_per_crystal := 1     # XP por cristal coletado
 var owned_powers: Dictionary = {}    # id do poder -> nível atual nesta run (1 a POWER_MAX_LEVEL)
 var _playtest_backup: Dictionary = {}  # o playtest não muda o progresso: orbes e melhorias voltam no fim
@@ -123,6 +124,7 @@ func start_run(playtest := false) -> void:
 	floors_cleared = 0
 	kills = 0
 	run_orbs = 0
+	_regen_elapsed = 0.0
 	_playtest_backup = {"orbs": orbs, "upgrades": upgrades.duplicate()} if playtest_run else {}
 	biome_duration = RunData.PLAYTEST_TIME if playtest_run else RunData.BIOME_TIME
 	biome_time_left = biome_duration
@@ -384,7 +386,11 @@ func _apply_upgrades() -> void:
 	run_vit = 3 + upgrade_level("vitality")
 	run_agi = 1 + upgrade_level("agility")
 	armor = ARMOR_STEP * upgrade_level("armor")
-	regen = REGEN_STEP * upgrade_level("regen")
+	var regen_level := upgrade_level("regen")
+	var interval: float = RunData.REGEN_INTERVALS[regen_level - 1] if regen_level > 0 else 0.0
+	if interval != _regen_interval:
+		_regen_interval = interval
+		_regen_elapsed = 0.0
 	lifesteal = LIFESTEAL_STEP * upgrade_level("lifesteal")
 	sword_level = upgrade_level("sword")
 	reach_bonus = REACH_STEP * upgrade_level("reach")
@@ -407,7 +413,11 @@ func _find_upgrade(id: String) -> Dictionary:
 func _process(delta: float) -> void:
 	if run_active and not paused:
 		biome_time_left -= delta
-		hp = minf(max_hp(), hp + regen * delta)
+		if _regen_interval > 0.0:
+			_regen_elapsed += delta
+			while _regen_elapsed >= _regen_interval:
+				_regen_elapsed -= _regen_interval
+				hp = minf(max_hp(), hp + REGEN_STEP)
 		if biome_time_left <= 0.0:
 			biome_time_left = 0.0
 			floors_cleared += 1
