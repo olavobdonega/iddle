@@ -8,6 +8,10 @@ extends Control
 
 const WORLD_SIZE := Vector2(3600.0, 3600.0)
 const SPAWN_POINT := Vector2(1800.0, 1800.0)
+# Textura contínua do primeiro bioma. A versão leve mantém a escala no mundo.
+const GROUND_TILE_SIZE := 940.0
+const GROUND_HIGH := preload("res://assets/terrain/solo_alienigena_1024.webp")
+const GROUND_LOW := preload("res://assets/terrain/solo_alienigena_512.webp")
 const WARRIOR_SPRITE := preload("res://scripts/ui/warrior_sprite.gd")
 const CRAWLER_SPRITE := preload("res://scripts/ui/crawler_sprite.gd")
 const POWER_SYSTEM := preload("res://scripts/ui/power_system.gd")
@@ -75,6 +79,7 @@ var _anchor := Vector2.ZERO
 var _knob := Vector2.ZERO
 var _camera := Vector2.ZERO
 var _base_color := Color.BLACK
+var _terrain_biome := 0
 var _decor: Array[Dictionary] = []
 var _items: Array[Dictionary] = []      # {kind: "crystal"|"sap"|"orb", pos, life}; life < 0 = permanente
 var _enemies: Array[Dictionary] = []    # {data, pos, hp, max_hp, speed, cd, color, alive, facing, step, swing, kb, flank, flash}
@@ -183,6 +188,7 @@ func _can_play() -> bool:
 # ---------- Construção do bioma ----------
 
 func _build_floor(index: int) -> void:
+	_terrain_biome = index
 	_base_color = Color(Palette.ZONE_COLORS[index])
 
 	# Decoração estável por bioma (mesma semente gera o mesmo terreno).
@@ -743,12 +749,7 @@ func _draw() -> void:
 	_visible_enemies = 0
 	_visible_items = 0
 
-	draw_rect(Rect2(Vector2.ZERO, WORLD_SIZE), _base_color)
-	for d in _decor:
-		if not visible_circle(d["pos"], float(d["radius"]) + 2.0):
-			continue
-		var shade := _base_color.lightened(0.12) if d["light"] else _base_color.darkened(0.2)
-		draw_circle(d["pos"], d["radius"], shade)
+	_draw_terrain()
 
 	var flying: Array[Dictionary] = []
 	for it in _items:
@@ -790,6 +791,29 @@ func _draw() -> void:
 		draw_circle(_anchor, JOY_RADIUS, Color(1, 1, 1, 0.08))
 		draw_arc(_anchor, JOY_RADIUS, 0.0, TAU, 48, Color(1, 1, 1, 0.35), 3.0)
 		draw_circle(knob, 34.0, Color(1, 1, 1, 0.35))
+
+
+# Desenha somente os tiles visíveis. As coordenadas são do mundo, não da câmera.
+# A própria textura contém dunas, pedras e sombras; não precisa de geometria extra.
+func _draw_terrain() -> void:
+	draw_rect(Rect2(Vector2.ZERO, WORLD_SIZE), _base_color)
+	if _terrain_biome != 0:
+		for d in _decor:
+			if not visible_circle(d["pos"], float(d["radius"]) + 2.0):
+				continue
+			var shade := _base_color.lightened(0.12) if d["light"] else _base_color.darkened(0.2)
+			draw_circle(d["pos"], d["radius"], shade)
+		return
+
+	var ground: Texture2D = GROUND_LOW if quality_level == 0 else GROUND_HIGH
+	var start_x := maxi(0, floori(_camera.x / GROUND_TILE_SIZE))
+	var start_y := maxi(0, floori(_camera.y / GROUND_TILE_SIZE))
+	var end_x := mini(ceili(WORLD_SIZE.x / GROUND_TILE_SIZE), ceili((_camera.x + size.x) / GROUND_TILE_SIZE))
+	var end_y := mini(ceili(WORLD_SIZE.y / GROUND_TILE_SIZE), ceili((_camera.y + size.y) / GROUND_TILE_SIZE))
+	for ty in range(start_y, end_y):
+		for tx in range(start_x, end_x):
+			var tile_pos := Vector2(tx, ty) * GROUND_TILE_SIZE
+			draw_texture_rect(ground, Rect2(tile_pos, Vector2.ONE * GROUND_TILE_SIZE), false)
 
 
 # Atlas pré-renderizado: um único comando de desenho por coletável, com
